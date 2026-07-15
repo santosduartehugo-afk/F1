@@ -1,0 +1,106 @@
+# F1 Prediction — quali y carrera con FastF1 + ML
+
+Proyecto personal de predicción de resultados de F1 (posición de clasificación y
+de carrera) usando [FastF1](https://docs.fastf1.dev/) como fuente de datos y
+gradient boosting (LightGBM/XGBoost) como modelo base.
+
+## Estructura
+
+```
+F1/
+├── data/
+│   ├── cache/          # caché de FastF1 (HTTP + sesiones) — no tocar a mano
+│   ├── raw/            # exports parquet por sesión
+│   └── processed/      # datasets de features listos para entrenar
+├── docs/               # hallazgos del EDA, decisiones de diseño
+├── notebooks/          # exploración interactiva
+├── scripts/            # entry points numerados del pipeline
+│   └── 01_download_sample.py
+├── src/f1pred/         # paquete instalable con la lógica reutilizable
+│   └── config.py       # rutas, temporadas, activación de caché
+├── requirements.txt
+└── pyproject.toml
+```
+
+## Setup (Windows / PowerShell)
+
+```powershell
+# 1. Crear entorno virtual (Python 3.11+)
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+
+# 2. Instalar dependencias y el paquete en modo editable
+pip install -r requirements.txt
+pip install -e .
+```
+
+## Pipeline
+
+Los scripts de `scripts/` están numerados en orden de ejecución:
+
+```powershell
+# Descargar y cachear la muestra del EDA (Bahréin 2025 completo + Australia 2025 en mojado)
+.venv\Scripts\python.exe scripts\01_download_sample.py
+
+# Descarga completa 2022-2025 (FP+Q+Sprint+R, sin telemetría) con export a parquet.
+# Reanudable: relanzar continúa donde se quedó. --throttle controla la pausa entre
+# sesiones para no saturar la red.
+.venv\Scripts\python.exe scripts\02_download_all.py --throttle 8
+.venv\Scripts\python.exe scripts\02_download_all.py --status   # ver progreso
+
+# Construir datasets de features (funciona con descargas parciales)
+.venv\Scripts\python.exe scripts\03_build_dataset.py
+
+# Baseline LightGBM + backtest walk-forward (Spearman por carrera, podio, ganador)
+.venv\Scripts\python.exe scripts\04_train_baseline.py
+```
+
+La primera ejecución descarga de la API de livetiming de F1 (la completa tarda
+horas con throttle); las siguientes leen de `data/cache/` y son casi instantáneas.
+
+Layout de `data/raw/` tras la descarga:
+
+```
+data/raw/
+├── ergast/{year}/          # schedule, race_results, qualifying_results, sprint_results
+└── {year}/{round}_{event}/{FP1|FP2|FP3|SQ|S|Q|R}/
+    ├── laps.parquet        # 31 cols: tiempos, sectores, compound, TyreLife, TrackStatus...
+    ├── results.parquet     # posiciones, grid, Q1/Q2/Q3, status
+    ├── weather.parquet     # 1 muestra/min: temps, humedad, lluvia, viento
+    ├── race_control.parquet, track_status.parquet, session_status.parquet
+    └── _meta.json          # estado de la descarga (ok/error, filas, timestamp)
+```
+
+> **Nota (red corporativa):** si la red intercepta TLS con certificado propio,
+> `requests` falla con `SSLError`. `f1pred.config` llama a
+> `truststore.inject_into_ssl()` al importarse, que usa el almacén de certificados
+> de Windows — importa `f1pred.config` antes de usar fastf1 en cualquier script nuevo.
+
+## Estado
+
+- [x] Entorno + estructura del proyecto
+- [x] Descarga de muestra + EDA de datos disponibles →
+      **[docs/01_eda_hallazgos.md](docs/01_eda_hallazgos.md)** (fuentes, quirks,
+      correlaciones validadas y propuesta de features priorizada)
+- [x] Pipeline de descarga completo 2022-2025 (`scripts/02_download_all.py`) —
+      reanudable, con backoff ante rate limits. El límite global client-side de
+      fastf1 se eleva a 2000/h (el grueso va al CDN de livetiming), manteniendo
+      un tope específico de 500/h para Jolpica (su límite real de servidor)
+- [x] Feature engineering Tier 1 (`src/f1pred/features/`): FP con fallback por
+      formato, rolling anti-leakage, contexto de clima/SC
+- [x] Baseline LightGBM + backtest walk-forward (`scripts/03` y `04`,
+      `src/f1pred/models/baseline.py`) — código revisado adversarialmente
+      (10 hallazgos, 9 confirmados y corregidos)
+- [ ] Entrenamiento con el histórico completo cuando acabe la descarga
+- [ ] Iteración de features Tier 2 / análisis de errores
+
+Decisiones de modelado acordadas (v1): target = posición final exacta (two-stage
+con hazard de DNF queda para v2); carreras mojadas incluidas con feature de lluvia
+y peso de muestra por limpieza de carrera; sprint weekends incluidos con flag de
+formato y fallback FP3→FP2→FP1; métricas = Spearman por carrera + acierto de podio.
+
+Decisiones de diseño clave ya tomadas (detalle y evidencia en el doc de EDA):
+calendario canónico con `backend='ergast'`; joins por `DriverId`/`TeamId` con tabla
+puente de rebrands y equipo asignado por evento; filtro de vueltas
+`IsAccurate & ~Deleted`; telemetría fuera de v1 (los speed traps y sectores de la
+timing data cubren la señal a ~1 MB/sesión vs ~160 MB/carrera).

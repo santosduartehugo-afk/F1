@@ -1,0 +1,8 @@
+.venv/
+data/cache/
+data/raw/
+data/processed/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+*.egg-info/
