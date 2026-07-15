@@ -91,8 +91,12 @@ data/raw/
 - [x] Baseline LightGBM + backtest walk-forward (`scripts/03` y `04`,
       `src/f1pred/models/baseline.py`) — código revisado adversarialmente
       (10 hallazgos, 9 confirmados y corregidos)
-- [ ] Entrenamiento con el histórico completo cuando acabe la descarga
-- [ ] Iteración de features Tier 2 / análisis de errores
+- [x] Backtest completo 67 eventos (2023-2025) + análisis →
+      **[docs/02_backtest_analisis.md](docs/02_backtest_analisis.md)**:
+      quali ρ=0.699 (bate a la persistencia con p=4e-7), carrera ρ=0.680
+      (**no bate aún a la parrilla**, p=0.385 — diagnóstico y plan en el doc)
+- [ ] Iteración v2: objetivo de ranking para carrera (LambdaRank / delta vs
+      parrilla), wet_skill_prior, propensión SC por circuito, ritmo de Sprint
 
 Decisiones de modelado acordadas (v1): target = posición final exacta (two-stage
 con hazard de DNF queda para v2); carreras mojadas incluidas con feature de lluvia
