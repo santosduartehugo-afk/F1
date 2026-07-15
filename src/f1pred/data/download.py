@@ -26,6 +26,7 @@ from pathlib import Path
 
 import fastf1
 import pandas as pd
+from fastf1 import Cache
 from fastf1.exceptions import RateLimitExceededError
 
 from f1pred.config import RAW_DIR
@@ -198,6 +199,51 @@ def export_session(ses: fastf1.core.Session, out_dir: Path) -> dict[str, int]:
     return counts
 
 
+def _api_path_from_index(year: int, event_name: str, session_name: str) -> str | None:
+    """Ruta exacta de la sesión según el Index.json anual del livetiming.
+
+    Necesario para Las Vegas: la carrera es sábado noche local / domingo UTC y
+    la fecha del meeting en la carpeta del CDN no coincide con el EventDate del
+    calendario, así que la ruta que construye fastf1 devuelve 403 (verificado
+    en 2023 y 2025). El índice anual publica el Path real de cada sesión.
+    """
+    import fastf1._api
+
+    try:
+        r = Cache.requests_get(
+            f"https://livetiming.formula1.com/static/{year}/Index.json",
+            headers=fastf1._api.headers,
+        )
+        index = json.loads(r.content.decode("utf-8-sig"))
+    except Exception:
+        return None
+    for meeting in index.get("Meetings", []):
+        name = meeting.get("Name", "")
+        if name and name.lower() in event_name.lower():
+            for ses in meeting.get("Sessions", []):
+                if ses.get("Name", "").lower() == session_name.lower() and ses.get("Path"):
+                    return "/static/" + ses["Path"]
+    return None
+
+
+def _load_and_export(task: SessionTask, out_dir: Path) -> dict[str, int]:
+    ses = fastf1.get_session(task.year, task.round, task.session_name, backend="ergast")
+    try:
+        ses.load(laps=True, telemetry=False, weather=True, messages=True)
+        return export_session(ses, out_dir)
+    except RateLimitExceededError:
+        raise
+    except Exception:
+        # Reintento con la ruta exacta del índice anual (quirk Las Vegas)
+        alt_path = _api_path_from_index(task.year, task.event, task.session_name)
+        if alt_path is None or alt_path == ses.api_path:
+            raise
+        ses = fastf1.get_session(task.year, task.round, task.session_name, backend="ergast")
+        ses.api_path = alt_path
+        ses.load(laps=True, telemetry=False, weather=True, messages=True)
+        return export_session(ses, out_dir)
+
+
 def download_one(task: SessionTask, retry_failed: bool = False) -> tuple[str, float]:
     """Devuelve (estado, segundos): estado en {ok, skip, skip_failed, error}."""
     out_dir = session_dir(task)
@@ -210,9 +256,7 @@ def download_one(task: SessionTask, retry_failed: bool = False) -> tuple[str, fl
 
     t0 = time.time()
     try:
-        ses = fastf1.get_session(task.year, task.round, task.session_name, backend="ergast")
-        ses.load(laps=True, telemetry=False, weather=True, messages=True)
-        counts = export_session(ses, out_dir)
+        counts = _load_and_export(task, out_dir)
     except RateLimitExceededError:
         # No es un fallo de la sesión: no escribir meta ni consumir intentos.
         # run() se encarga de esperar y reintentar.

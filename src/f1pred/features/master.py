@@ -136,11 +136,13 @@ def build_master(seasons: list[int] | None = None) -> pd.DataFrame:
             {
                 "year": s["year"],
                 "round": s["round"],
-                "driver_id": s["DriverId"],
+                # DriverId llega como '' en sesiones SQ (sin endpoint ergast);
+                # el dorsal por evento es la clave fiable aquí
+                "driver_number": s["DriverNumber"].astype(str),
                 col: s["Position"],
             }
         )
-        master = master.merge(sub, on=key, how="left")
+        master = master.merge(sub, on=["year", "round", "driver_number"], how="left")
 
     # --- Gap de quali a pole y al compañero (se usan retardados en rolling) ---
     pole = master.groupby(["year", "round"])["quali_best_s"].transform("min")
