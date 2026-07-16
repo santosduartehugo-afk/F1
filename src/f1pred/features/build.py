@@ -73,6 +73,19 @@ RACE_FEATURES = [
 
 MIN_GREEN_WEIGHT = 0.3  # una carrera 100% neutralizada sigue pesando algo
 
+# --- v2 (experimentos docs/03): features muertas fuera, nuevas dentro ---
+# Muertas según importancias 2022-2024 (docs/02 §4)
+RACE_DEAD = ["sprint_flag", "pit_lane_start", "fp_r_session_used"]
+QUALI_DEAD = ["sprint_flag"]
+RACE_NEW = ["wet_skill_prior", "circuit_sc_prior", "circuit_reorder_prior", "sprint_pace_delta"]
+QUALI_NEW = ["wet_skill_prior", "fp_rain_any", "sprint_pace_pre_q"]
+
+# Modelo de carrera oficial v2: objetivo delta-vs-parrilla con estas features
+# (única variante positiva en dev 23-24 Y holdout 25; ver docs/03)
+RACE_FEATURES_V2 = [f for f in RACE_FEATURES if f not in RACE_DEAD] + RACE_NEW
+# Quali oficial: sigue siendo v1 (las variantes v2 no batieron a form_quali_pos)
+QUALI_FEATURES_V2 = QUALI_FEATURES
+
 
 def build_datasets(
     seasons: list[int] | None = None,
@@ -80,13 +93,22 @@ def build_datasets(
     """Devuelve (master, quali_ds, race_ds)."""
     master = build_master(seasons)
     master = add_fp_features(master, seasons)
-    master = add_rolling_features(master, seasons)
+    # El contexto va ANTES del rolling: los priors de circuito (SC/reordenación)
+    # se derivan del green_frac histórico
     master = master.merge(event_context(seasons), on=["year", "round"], how="left")
+    master = add_rolling_features(master, seasons)
 
     # Sprint/SQ como feature de quali SOLO donde corren antes de la Q (2024+)
     pre_q = master["event_format"].isin(SPRINT_BEFORE_QUALI)
     master["sq_pos_pre_q"] = np.where(pre_q, master["sq_pos"], np.nan)
     master["sprint_pos_pre_q"] = np.where(pre_q, master["sprint_pos"], np.nan)
+    master["sprint_pace_pre_q"] = np.where(pre_q, master["sprint_pace_delta"], np.nan)
+
+    # Lluvia vista en el finde ANTES de la quali: en convencional cuentan FP1-3;
+    # en cualquier formato sprint solo existe/cuenta la FP1
+    conv = master["event_format"].eq("conventional")
+    fp_all = master[["fp1_rain_any", "fp2_rain_any", "fp3_rain_any"]].max(axis=1)
+    master["fp_rain_any"] = np.where(conv, fp_all, master["fp1_rain_any"])
 
     # En sprint-2022 la parrilla del GP la fija la Sprint, no la Q (doc §1):
     # la referencia correcta para detectar penalización depende del formato.

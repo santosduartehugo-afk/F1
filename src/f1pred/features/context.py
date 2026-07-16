@@ -115,4 +115,32 @@ def event_context(seasons: list[int] | None = None) -> pd.DataFrame:
     else:
         ctx["q_track_temp"] = np.nan
         ctx["q_rain_any"] = np.nan
+
+    # Lluvia en libres, por sesión (pre-quali según el formato; build aplica la cadena)
+    fp_rows = []
+    for row in loaders.scan_sessions(seasons=seasons, codes=["FP1", "FP2", "FP3"]).itertuples(
+        index=False
+    ):
+        (weather,) = _session_tables(row.path, "weather")
+        if weather is None or weather.empty:
+            continue
+        fp_rows.append(
+            {
+                "year": row.year,
+                "round": row.round,
+                "code": row.code,
+                "rain": int(weather["Rainfall"].astype(bool).any()),
+            }
+        )
+    if fp_rows:
+        fp = (
+            pd.DataFrame(fp_rows)
+            .pivot_table(index=["year", "round"], columns="code", values="rain")
+            .rename(columns={"FP1": "fp1_rain_any", "FP2": "fp2_rain_any", "FP3": "fp3_rain_any"})
+            .reset_index()
+        )
+        ctx = ctx.merge(fp, on=["year", "round"], how="outer")
+    for col in ("fp1_rain_any", "fp2_rain_any", "fp3_rain_any"):
+        if col not in ctx.columns:
+            ctx[col] = np.nan
     return ctx

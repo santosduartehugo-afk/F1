@@ -95,8 +95,12 @@ data/raw/
       **[docs/02_backtest_analisis.md](docs/02_backtest_analisis.md)**:
       quali ρ=0.699 (bate a la persistencia con p=4e-7), carrera ρ=0.680
       (**no bate aún a la parrilla**, p=0.385 — diagnóstico y plan en el doc)
-- [ ] Iteración v2: objetivo de ranking para carrera (LambdaRank / delta vs
-      parrilla), wet_skill_prior, propensión SC por circuito, ritmo de Sprint
+- [x] Iteración v2 → **[docs/03_v2_experimentos.md](docs/03_v2_experimentos.md)**:
+      carrera reformulada como delta-vs-parrilla + 4 features nuevas (única
+      variante positiva en dev y holdout: +0.017 sobre la parrilla, aún no
+      significativo); quali se queda en v1; revisión anti-leakage 7/7 limpia
+- [ ] v3 candidatos: long runs de FP2 / degradación fuel-corregida, modelo de
+      podio dedicado (el ranker acierta 47.8% de poles), hazard de DNF + simulación
 
 Decisiones de modelado acordadas (v1): target = posición final exacta (two-stage
 con hazard de DNF queda para v2); carreras mojadas incluidas con feature de lluvia

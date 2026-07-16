@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from lightgbm import LGBMRegressor
+from lightgbm import LGBMRanker, LGBMRegressor
 from scipy.stats import spearmanr
 
 DEFAULT_PARAMS = {
@@ -27,7 +27,8 @@ DEFAULT_PARAMS = {
 
 
 def _prepare(ds: pd.DataFrame, features: list[str], categorical: list[str]) -> pd.DataFrame:
-    ds = ds.copy()
+    # Orden por evento: imprescindible para los grupos del ranker
+    ds = ds.sort_values("event_idx").reset_index(drop=True).copy()
     for col in categorical:
         if col in ds.columns:
             ds[col] = ds[col].astype("category")
@@ -37,6 +38,39 @@ def _prepare(ds: pd.DataFrame, features: list[str], categorical: list[str]) -> p
     return ds
 
 
+def _fit_predict(
+    train: pd.DataFrame,
+    test: pd.DataFrame,
+    features: list[str],
+    params: dict,
+    model_type: str,
+    weight: pd.Series | None,
+) -> np.ndarray:
+    """Devuelve una pseudo-posición predicha por fila de test (menor = mejor)."""
+    if model_type == "ranker":
+        # relevancia entera: mejor posición → mayor relevancia dentro del evento
+        rel = (
+            train.groupby("event_idx", observed=True)["target"].transform("max")
+            - train["target"]
+        ).astype(int).clip(lower=0)
+        groups = train.groupby("event_idx", observed=True, sort=True).size().to_numpy()
+        model = LGBMRanker(label_gain=list(range(64)), **params)
+        model.fit(train[features], rel, group=groups)
+        score = model.predict(test[features])
+        return pd.Series(-score).rank(method="first").to_numpy()
+    if model_type == "delta":
+        # aprender el delta vs parrilla y anclar la predicción a la parrilla
+        # (NaN de grid → fondo de parrilla del EVENTO, no del dataset)
+        event_size = train.groupby("event_idx", observed=True)["target"].transform("size")
+        grid = train["grid_pos"].fillna(event_size)
+        model = LGBMRegressor(**params)
+        model.fit(train[features], train["target"] - grid, sample_weight=weight)
+        return test["grid_pos"].fillna(len(test)).to_numpy() + model.predict(test[features])
+    model = LGBMRegressor(**params)
+    model.fit(train[features], train["target"], sample_weight=weight)
+    return model.predict(test[features])
+
+
 def walk_forward(
     ds: pd.DataFrame,
     features: list[str],
@@ -44,8 +78,14 @@ def walk_forward(
     min_train_events: int = 25,
     params: dict | None = None,
     sample_weight_col: str | None = None,
+    model_type: str = "regressor",
 ) -> pd.DataFrame:
-    """Backtest walk-forward. Devuelve métricas por evento de test."""
+    """Backtest walk-forward. Devuelve métricas por evento de test.
+
+    model_type: 'regressor' (posición), 'ranker' (LambdaRank por evento) o
+    'delta' (regresión de posición−parrilla, anclada a la parrilla).
+    El sample_weight no aplica al ranker (semántica por grupo ambigua en LGBM).
+    """
     ds = _prepare(ds, features, categorical)
     params = {**DEFAULT_PARAMS, **(params or {})}
     events = np.sort(ds["event_idx"].unique())
@@ -56,10 +96,8 @@ def walk_forward(
         test = ds[ds["event_idx"] == e]
         if len(test) < 10 or len(train) < 200:
             continue
-        model = LGBMRegressor(**params)
-        weight = train[sample_weight_col] if sample_weight_col else None
-        model.fit(train[features], train["target"], sample_weight=weight)
-        pred = model.predict(test[features])
+        weight = train[sample_weight_col] if sample_weight_col and model_type != "ranker" else None
+        pred = _fit_predict(train, test, features, params, model_type, weight)
 
         actual = test["target"].to_numpy()
         pred_rank = pd.Series(pred).rank(method="first").to_numpy()
