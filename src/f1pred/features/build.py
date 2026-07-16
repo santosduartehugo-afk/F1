@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from f1pred.features.context import event_context
-from f1pred.features.fp_form import add_fp_features
+from f1pred.features.fp_form import add_fp_features, add_longrun_features
 from f1pred.features.master import SPRINT_BEFORE_QUALI, build_master
 from f1pred.features.rolling import add_rolling_features
 
@@ -93,6 +93,7 @@ def build_datasets(
     """Devuelve (master, quali_ds, race_ds)."""
     master = build_master(seasons)
     master = add_fp_features(master, seasons)
+    master = add_longrun_features(master, seasons)
     # El contexto va ANTES del rolling: los priors de circuito (SC/reordenación)
     # se derivan del green_frac histórico
     master = master.merge(event_context(seasons), on=["year", "round"], how="left")
@@ -109,6 +110,10 @@ def build_datasets(
     conv = master["event_format"].eq("conventional")
     fp_all = master[["fp1_rain_any", "fp2_rain_any", "fp3_rain_any"]].max(axis=1)
     master["fp_rain_any"] = np.where(conv, fp_all, master["fp1_rain_any"])
+
+    # Interacción explícita: habilidad en mojado × señal de lluvia pre-carrera
+    rain_signal = master[["rain_prob", "pre_start_rain_frac"]].fillna(0).max(axis=1)
+    master["wet_x_rain"] = master["wet_skill_prior"] * rain_signal
 
     # En sprint-2022 la parrilla del GP la fija la Sprint, no la Q (doc §1):
     # la referencia correcta para detectar penalización depende del formato.

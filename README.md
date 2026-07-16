@@ -99,8 +99,12 @@ data/raw/
       carrera reformulada como delta-vs-parrilla + 4 features nuevas (única
       variante positiva en dev y holdout: +0.017 sobre la parrilla, aún no
       significativo); quali se queda en v1; revisión anti-leakage 7/7 limpia
-- [ ] v3 candidatos: long runs de FP2 / degradación fuel-corregida, modelo de
-      podio dedicado (el ranker acierta 47.8% de poles), hazard de DNF + simulación
+- [x] Ablación v3 → **[docs/04_v3_ablacion.md](docs/04_v3_ablacion.md)**: 7 grupos
+      candidatos (long runs FP2, salida, velocidad punta, boxes, ritmo vs
+      compañero, mojado×lluvia, P(SC) por circuito) — **ninguno mejora
+      diferencialmente** al v2; el techo pre-carrera del ranking está en ρ≈0.68
+- [ ] v4 candidatos: simulación Monte Carlo (hazard DNF + prior SC), modelo de
+      podio dedicado, ampliar histórico a 2018-2021
 
 Decisiones de modelado acordadas (v1): target = posición final exacta (two-stage
 con hazard de DNF queda para v2); carreras mojadas incluidas con feature de lluvia

@@ -126,6 +126,12 @@ def build_master(seasons: list[int] | None = None) -> pd.DataFrame:
         for col in fill_cols:
             master.loc[only_q, col] = fill[col].reindex(idx).to_numpy()
 
+    # Fila fantasma ocasional en results crudos (DriverId vacío → 'nan'):
+    # p. ej. São Paulo 2025 traía un dorsal duplicado sin identidad
+    master = master[
+        master["driver_id"].notna() & ~master["driver_id"].astype(str).isin(["nan", ""])
+    ].reset_index(drop=True)
+
     # --- Sprint y Sprint Quali (si existen) ---
     for code, col in (("S", "sprint_pos"), ("SQ", "sq_pos")):
         s = _results_by_code(sessions, code)

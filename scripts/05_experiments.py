@@ -21,25 +21,33 @@ from f1pred.config import PROCESSED_DIR
 from f1pred.features.build import CATEGORICAL, QUALI_FEATURES, RACE_FEATURES
 from f1pred.models.baseline import walk_forward
 
-from f1pred.features.build import QUALI_DEAD, QUALI_NEW, RACE_DEAD, RACE_NEW
+from f1pred.features.build import RACE_FEATURES_V2
 
-RACE_BASE = [f for f in RACE_FEATURES if f not in RACE_DEAD]
-QUALI_BASE = [f for f in QUALI_FEATURES if f not in QUALI_DEAD]
+# Ablación v3: cada grupo candidato se añade al modelo oficial v2 (delta) y se
+# queda solo si mejora diferencialmente (dev>0, holdout sin degradar).
+V3_GROUPS = {
+    "A_longrun": ["fp2_longrun_delta", "fp2_longrun_slope"],
+    "B_start": ["start_skill_prior"],
+    "C_trap": ["speed_trap_delta"],
+    "D_pit": ["team_pit_prior"],
+    "E_pace_tm": ["form_race_pace_tm"],
+    "F_wetxrain": ["wet_x_rain"],
+}
 
-# (features, model_type, sample_weight_col)
 RACE_VARIANTS = {
-    "v1_ref": (RACE_FEATURES, "regressor", "sample_weight"),
-    "v2_clean": (RACE_BASE, "regressor", "sample_weight"),
-    "v2_feats": (RACE_BASE + RACE_NEW, "regressor", "sample_weight"),
-    "v2_delta": (RACE_BASE + RACE_NEW, "delta", "sample_weight"),
-    "v2_delta_base": (RACE_BASE, "delta", "sample_weight"),
-    "v2_ranker": (RACE_BASE + RACE_NEW, "ranker", None),
+    "v2_official": (RACE_FEATURES_V2, "delta", "sample_weight"),
+    **{
+        f"v3_{key}": (RACE_FEATURES_V2 + cols, "delta", "sample_weight")
+        for key, cols in V3_GROUPS.items()
+    },
+    "v3_all": (
+        RACE_FEATURES_V2 + [c for cols in V3_GROUPS.values() for c in cols],
+        "delta",
+        "sample_weight",
+    ),
 }
 QUALI_VARIANTS = {
     "v1_ref": (QUALI_FEATURES, "regressor", None),
-    "v2_feats": (QUALI_BASE + QUALI_NEW, "regressor", None),
-    "v2_nodriver": ([f for f in QUALI_BASE + QUALI_NEW if f != "driver_id"], "regressor", None),
-    "v2_ranker": (QUALI_BASE + QUALI_NEW, "ranker", None),
 }
 
 
@@ -116,6 +124,7 @@ def main() -> int:
         ds = pd.read_parquet(PROCESSED_DIR / filename)
         base = naive_backtest(ds, baseline_col)
         results = []
+        bts = {}
         for variant, (features, model_type, weight_col) in variants.items():
             bt = walk_forward(
                 ds,
@@ -125,6 +134,7 @@ def main() -> int:
                 sample_weight_col=weight_col,
                 model_type=model_type,
             )
+            bts[variant] = bt
             bt.to_csv(out_dir / f"{name.lower()}_{variant}.csv", index=False)
             results.extend(compare(bt, base, variant))
             print(f"[{name}] {variant} listo ({len(bt)} eventos)", flush=True)
@@ -132,6 +142,20 @@ def main() -> int:
         table.to_csv(out_dir / f"{name.lower()}_summary.csv", index=False)
         print(f"\n===== {name} (baseline: {baseline_col}) =====")
         print(table.to_string(index=False))
+
+        # Ablación: cada variante contra el modelo de referencia (pareado)
+        ref_name = "v2_official"
+        if ref_name in bts and len(bts) > 1:
+            ref = bts[ref_name][["event_idx", "spearman", "podium_hits", "winner_hit"]]
+            abl = []
+            for variant, bt in bts.items():
+                if variant == ref_name:
+                    continue
+                abl.extend(compare(bt, ref, variant))
+            abl_table = pd.DataFrame(abl)
+            abl_table.to_csv(out_dir / f"{name.lower()}_ablation.csv", index=False)
+            print(f"\n===== {name} — ablación vs {ref_name} =====")
+            print(abl_table.to_string(index=False))
     return 0
 
 

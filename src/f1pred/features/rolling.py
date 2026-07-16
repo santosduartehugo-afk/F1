@@ -89,6 +89,71 @@ def _pace_by_event(
     return med[cols]
 
 
+def _lap1_positions(laps_r: pd.DataFrame) -> pd.DataFrame:
+    """Posición al final de la vuelta 1 por piloto/evento (para start_gain)."""
+    cols = ["year", "round", "driver_number", "lap1_pos"]
+    if laps_r.empty:
+        return pd.DataFrame(columns=cols)
+    l1 = laps_r[laps_r["LapNumber"] == 1]
+    out = pd.DataFrame(
+        {
+            "year": l1["year"],
+            "round": l1["round"],
+            "driver_number": l1["DriverNumber"].astype(str),
+            "lap1_pos": l1["Position"],
+        }
+    )
+    return out.dropna(subset=["lap1_pos"])[cols]
+
+
+def _pit_transit_by_event(laps_r: pd.DataFrame) -> pd.DataFrame:
+    """Duración mediana de paso por boxes (PitIn → PitOut de la vuelta
+    siguiente) por piloto/evento, en delta vs la mediana del evento."""
+    cols = ["year", "round", "driver_number", "pit_transit_delta"]
+    if laps_r.empty:
+        return pd.DataFrame(columns=cols)
+    df = laps_r[["year", "round", "DriverNumber", "LapNumber", "PitInTime", "PitOutTime"]].copy()
+    df["driver_number"] = df["DriverNumber"].astype(str)
+    df = df.sort_values(["year", "round", "driver_number", "LapNumber"])
+    next_out = df.groupby(["year", "round", "driver_number"])["PitOutTime"].shift(-1)
+    dur = (next_out - df["PitInTime"]).dt.total_seconds()
+    # Banda de plausibilidad: fuera paradas bajo bandera roja / reparaciones
+    # largas. OJO: no filtra drive-throughs (17-23s reales, indistinguibles por
+    # duración de una parada rápida); son ~3 casos en 2022-25 y el prior EWM de
+    # equipo los diluye. Suelo de 10s: en circuitos de pit lane corto hay
+    # pasadas legítimas de 12-15s (Australia, Zandvoort).
+    ok = df["PitInTime"].notna() & next_out.notna() & dur.between(10, 90)
+    stops = df[ok].assign(dur=dur[ok])
+    if stops.empty:
+        return pd.DataFrame(columns=cols)
+    per = stops.groupby(["year", "round", "driver_number"])["dur"].median().reset_index()
+    per["pit_transit_delta"] = per["dur"] - per.groupby(["year", "round"])["dur"].transform("median")
+    return per[cols]
+
+
+def _speed_trap_by_event(laps_q: pd.DataFrame) -> pd.DataFrame:
+    """Velocidad punta de quali (SpeedST máx) en delta vs la mediana del evento:
+    caracteriza el eje drag/carga del coche. Pre-carrera (la Q precede a la R)."""
+    cols = ["year", "round", "driver_number", "speed_trap_delta"]
+    if laps_q.empty:
+        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame(
+        {
+            "year": laps_q["year"],
+            "round": laps_q["round"],
+            "driver_number": laps_q["DriverNumber"].astype(str),
+            "speed_st": laps_q["SpeedST"],
+        }
+    ).dropna(subset=["speed_st"])
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+    st = df.groupby(["year", "round", "driver_number"])["speed_st"].max().reset_index()
+    st["speed_trap_delta"] = st["speed_st"] - st.groupby(["year", "round"])["speed_st"].transform(
+        "median"
+    )
+    return st[cols]
+
+
 def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None) -> pd.DataFrame:
     master = master.sort_values(["event_idx", "driver_id"]).reset_index(drop=True)
 
@@ -104,7 +169,12 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
     laps_s = loaders.load_table("laps", codes=["S"], seasons=seasons)
     sprint = _pace_by_event(laps_s, "sprint_pace_delta")
 
-    for extra in (pace, wet, sprint):
+    lap1 = _lap1_positions(laps_r)
+    pit = _pit_transit_by_event(laps_r)
+    laps_q = loaders.load_table("laps", codes=["Q"], seasons=seasons)
+    trap = _speed_trap_by_event(laps_q)
+
+    for extra in (pace, wet, sprint, lap1, pit, trap):
         master = master.merge(extra, on=["year", "round", "driver_number"], how="left")
 
     # --- Nivel piloto ---
@@ -118,6 +188,16 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
     master["dnf_rate_driver"] = _lagged_roll_mean(master, "driver_id", "is_dnf", DNF_WINDOW)
     # habilidad en mojado: expanding (los eventos mojados son escasos, ~4-6/año)
     master["wet_skill_prior"] = _lagged_expanding(master, "driver_id", "wet_pace_delta")
+    # habilidad de salida: posiciones ganadas en la vuelta 1 (outcome → retardado)
+    master["start_gain"] = master["grid_pos"] - master["lap1_pos"]
+    master["start_skill_prior"] = _lagged_roll_mean(master, "driver_id", "start_gain", DNF_WINDOW)
+    # ritmo de carrera vs compañero (aísla piloto de coche; outcome → retardado)
+    grp = master.groupby(["year", "round", "team_id"])["race_pace_delta"]
+    tm_mean, tm_n = grp.transform("mean"), grp.transform("count")
+    master["race_pace_tm_delta"] = np.where(
+        tm_n == 2, 2 * (master["race_pace_delta"] - tm_mean), np.nan
+    )
+    master["form_race_pace_tm"] = _lagged_ewm(master, "driver_id", "race_pace_tm_delta")
 
     # --- Nivel equipo (media de los dos coches por evento, luego retardo) ---
     team_event = (
@@ -127,6 +207,7 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
             team_quali_gap=("quali_gap_pct", "mean"),
             team_race_pace=("race_pace_delta", "mean"),
             team_dnf=("is_dnf", "mean"),
+            team_pit=("pit_transit_delta", "mean"),
         )
         .reset_index()
         .sort_values("event_idx")
@@ -135,6 +216,8 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
     team_event["form_team_quali_gap"] = _lagged_ewm(team_event, "team_id", "team_quali_gap")
     team_event["form_team_race_pace"] = _lagged_ewm(team_event, "team_id", "team_race_pace")
     team_event["dnf_rate_team"] = _lagged_roll_mean(team_event, "team_id", "team_dnf", DNF_WINDOW)
+    # rendimiento de boxes del equipo (outcome del evento → retardado)
+    team_event["team_pit_prior"] = _lagged_ewm(team_event, "team_id", "team_pit")
     master = master.merge(
         team_event[
             [
@@ -144,6 +227,7 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
                 "form_team_quali_gap",
                 "form_team_race_pace",
                 "dnf_rate_team",
+                "team_pit_prior",
             ]
         ],
         on=["event_idx", "team_id"],
@@ -164,6 +248,7 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
             .agg(
                 event=("event", "first"),
                 ev_green=("green_frac", "first"),
+                ev_had_sc=("had_sc", "first"),
                 ev_reorder=("grid_gain", lambda s: s.abs().mean()),
             )
             .reset_index()
@@ -171,8 +256,11 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
         )
         ev["circuit_sc_prior"] = _lagged_expanding(ev, "event", "ev_green")
         ev["circuit_reorder_prior"] = _lagged_expanding(ev, "event", "ev_reorder")
+        # P(>=1 SC/VSC) histórica del circuito — la formulación literal de
+        # "probabilidad de safety car" (complementa la intensidad de sc_prior)
+        ev["circuit_sc_rate"] = _lagged_expanding(ev, "event", "ev_had_sc")
         master = master.merge(
-            ev[["event_idx", "circuit_sc_prior", "circuit_reorder_prior"]],
+            ev[["event_idx", "circuit_sc_prior", "circuit_reorder_prior", "circuit_sc_rate"]],
             on="event_idx",
             how="left",
         )

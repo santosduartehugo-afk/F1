@@ -110,6 +110,82 @@ def _apply_fallback(master: pd.DataFrame, chain_map: dict, prefix: str) -> pd.Da
     return master
 
 
+LONGRUN_MIN_LAPS = 5      # vueltas limpias mínimas para que una tanda cuente
+LONGRUN_MAD_K = 3.0       # rechazo de outliers intra-tanda (EDA: IsAccurate no
+                          # separa push de lift-and-coast; rmse hasta 13s sin esto)
+
+
+def _longrun_session_stats(laps: pd.DataFrame) -> pd.DataFrame | None:
+    """Mejor tanda larga por piloto de UNA sesión FP: mediana robusta y pendiente.
+
+    Outliers intra-tanda fuera por MAD escalado (tráfico/lift-and-coast); la
+    pendiente LapTime~TyreLife es proxy de degradación (confundida con fuel,
+    pero comparable ENTRE pilotos del mismo evento).
+    """
+    lap_s = laps["LapTime"].dt.total_seconds()
+    deleted = _bool_or_false(laps["Deleted"])
+    df = pd.DataFrame(
+        {
+            "driver_number": laps["DriverNumber"].astype(str),
+            "stint": laps["Stint"],
+            "tyre_life": laps["TyreLife"],
+            "lap_s": lap_s,
+            "in_out": laps["PitInTime"].notna() | laps["PitOutTime"].notna(),
+        }
+    )[lap_s.notna() & ~deleted.to_numpy()]
+    df = df[~df["in_out"]]
+    rows = []
+    for (drv, _), g in df.groupby(["driver_number", "stint"]):
+        if len(g) < LONGRUN_MIN_LAPS:
+            continue
+        med = g["lap_s"].median()
+        tol = max(LONGRUN_MAD_K * 1.4826 * (g["lap_s"] - med).abs().median(), 1.0)
+        keep = g[(g["lap_s"] - med).abs() <= tol]
+        if len(keep) < LONGRUN_MIN_LAPS:
+            continue
+        slope = (
+            np.polyfit(keep["tyre_life"], keep["lap_s"], 1)[0]
+            if keep["tyre_life"].nunique() > 2
+            else np.nan
+        )
+        rows.append({"driver_number": drv, "pace": keep["lap_s"].median(), "slope": slope})
+    if not rows:
+        return None
+    # la tanda más rápida de cada piloto (la representativa de su programa)
+    per = pd.DataFrame(rows).sort_values("pace").groupby("driver_number", as_index=False).first()
+    best = per["pace"].min()
+    per["fp2_longrun_delta"] = (per["pace"] - best) / best * 100
+    per["fp2_longrun_slope"] = per["slope"]
+    return per[["driver_number", "fp2_longrun_delta", "fp2_longrun_slope"]]
+
+
+def add_longrun_features(master: pd.DataFrame, seasons: list[int] | None = None) -> pd.DataFrame:
+    """Long runs de FP2 (la sesión donde vive el race pace según el EDA §4).
+
+    Solo para el modelo de CARRERA: en el formato sprint-2022 la FP2 es
+    post-quali (pero pre-carrera), y en el resto de sprints no existe.
+    """
+    sessions = loaders.scan_sessions(seasons=seasons, codes=["FP2"])
+    rows = []
+    for row in sessions.itertuples(index=False):
+        p = Path(row.path) / "laps.parquet"
+        if not p.exists():
+            continue
+        stats = _longrun_session_stats(pd.read_parquet(p))
+        if stats is None:
+            continue
+        stats["year"] = row.year
+        stats["round"] = row.round
+        rows.append(stats)
+    if not rows:
+        master["fp2_longrun_delta"] = np.nan
+        master["fp2_longrun_slope"] = np.nan
+        return master
+    return master.merge(
+        pd.concat(rows, ignore_index=True), on=["year", "round", "driver_number"], how="left"
+    )
+
+
 def add_fp_features(master: pd.DataFrame, seasons: list[int] | None = None) -> pd.DataFrame:
     wide = _fp_wide(seasons)
     if wide.empty:

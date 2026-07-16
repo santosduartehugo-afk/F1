@@ -84,6 +84,14 @@ def event_context(seasons: list[int] | None = None) -> pd.DataFrame:
                 pre_rain_frac = float(pre["Rainfall"].astype(bool).mean())
                 pre_track_temp = float(pre["TrackTemp"].mean())
 
+        had_sc = np.nan
+        if track_status is not None and not track_status.empty and pd.notna(started):
+            in_race = track_status[
+                (track_status["Time"] >= started) & (track_status["Time"] <= finished)
+            ]
+            # '4'=SC, '6'=VSC (códigos verificados en el EDA §6)
+            had_sc = int(in_race["Status"].astype(str).isin(["4", "6"]).any())
+
         rows.append(
             {
                 "year": row.year,
@@ -92,6 +100,7 @@ def event_context(seasons: list[int] | None = None) -> pd.DataFrame:
                 "pre_start_rain_frac": pre_rain_frac,
                 "pre_start_track_temp": pre_track_temp,
                 "green_frac": _green_fraction(track_status, started, finished),
+                "had_sc": had_sc,
             }
         )
     ctx = pd.DataFrame(rows)
