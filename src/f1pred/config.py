@@ -18,8 +18,9 @@ RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 
 # Temporadas objetivo del proyecto (datos livetiming completos desde 2018,
-# pero 2022+ evita el cambio reglamentario de coches de efecto suelo)
-SEASONS = [2022, 2023, 2024, 2025]
+# pero 2022+ evita el cambio reglamentario de coches de efecto suelo).
+# 2026 en curso: se descarga hasta la fecha (YTD) para tener la forma al día.
+SEASONS = [2022, 2023, 2024, 2025, 2026]
 
 
 def enable_cache() -> None:
