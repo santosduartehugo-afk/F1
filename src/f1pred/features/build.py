@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from f1pred.features.context import event_context
+from f1pred.features.elo import add_elo_features
 from f1pred.features.fp_form import add_fp_features, add_longrun_features
 from f1pred.features.master import SPRINT_BEFORE_QUALI, build_master
 from f1pred.features.rolling import add_rolling_features
@@ -98,6 +99,7 @@ def build_datasets(
     # se derivan del green_frac histórico
     master = master.merge(event_context(seasons), on=["year", "round"], how="left")
     master = add_rolling_features(master, seasons)
+    master = add_elo_features(master)
 
     # Sprint/SQ como feature de quali SOLO donde corren antes de la Q (2024+)
     pre_q = master["event_format"].isin(SPRINT_BEFORE_QUALI)

@@ -33,6 +33,8 @@ def main() -> int:
                         help="reintentar sesiones con los reintentos agotados")
     parser.add_argument("--skip-ergast", action="store_true",
                         help="no descargar las tablas ergast (calendario/resultados)")
+    parser.add_argument("--codes", type=str, nargs="+", default=None,
+                        help="limitar a estos códigos de sesión (p.ej. Q R)")
     parser.add_argument("--status", action="store_true", help="mostrar progreso y salir")
     args = parser.parse_args()
 
@@ -49,6 +51,7 @@ def main() -> int:
         throttle=args.throttle,
         max_sessions=args.max_sessions,
         retry_failed=args.retry_failed,
+        codes=args.codes,
     )
     return 0 if stats["error"] == 0 else 1
 

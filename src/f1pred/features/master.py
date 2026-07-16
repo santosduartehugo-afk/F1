@@ -44,6 +44,11 @@ def _results_by_code(sessions: pd.DataFrame, code: str) -> pd.DataFrame:
     return loaders.load_table("results", sessions=sessions[sessions["code"] == code])
 
 
+def _drop_blank_driver(df: pd.DataFrame) -> pd.DataFrame:
+    ok = df["driver_id"].notna() & ~df["driver_id"].astype(str).str.strip().isin(["nan", ""])
+    return df[ok].reset_index(drop=True)
+
+
 def build_master(seasons: list[int] | None = None) -> pd.DataFrame:
     """Master con identidad, targets y resultados por sesión del finde."""
     sessions = loaders.scan_sessions(seasons=seasons)
@@ -71,6 +76,9 @@ def build_master(seasons: list[int] | None = None) -> pd.DataFrame:
             "points": r["Points"],
         }
     )
+    # Filas fantasma con DriverId vacío/'nan' (frecuentes en datos 2018-2021 y
+    # algún evento suelto): romperían los índices y joins aguas abajo. Fuera ya.
+    race = _drop_blank_driver(race)
     # DNF robusto entre eras: Status viene granular tipo-ergast en temporadas
     # pasadas ('Power Unit', 'Accident'...) y grueso ('Retired') solo en las
     # cargadas de livetiming. ClassifiedPosition=='R' cubre ambas (50/50 DNFs
@@ -108,6 +116,7 @@ def build_master(seasons: list[int] | None = None) -> pd.DataFrame:
                 "driver_number": q["DriverNumber"].astype(str),
             }
         )
+        quali = _drop_blank_driver(quali)
     else:
         quali = pd.DataFrame(
             columns=key
@@ -125,12 +134,6 @@ def build_master(seasons: list[int] | None = None) -> pd.DataFrame:
         idx = pd.MultiIndex.from_frame(master.loc[only_q, key])
         for col in fill_cols:
             master.loc[only_q, col] = fill[col].reindex(idx).to_numpy()
-
-    # Fila fantasma ocasional en results crudos (DriverId vacío → 'nan'):
-    # p. ej. São Paulo 2025 traía un dorsal duplicado sin identidad
-    master = master[
-        master["driver_id"].notna() & ~master["driver_id"].astype(str).isin(["nan", ""])
-    ].reset_index(drop=True)
 
     # --- Sprint y Sprint Quali (si existen) ---
     for code, col in (("S", "sprint_pos"), ("SQ", "sq_pos")):

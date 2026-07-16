@@ -114,7 +114,7 @@ def session_dir(task: SessionTask) -> Path:
     return RAW_DIR / str(task.year) / f"{task.round:02d}_{_slug(task.event)}" / task.code
 
 
-def build_worklist(seasons: list[int]) -> list[SessionTask]:
+def build_worklist(seasons: list[int], codes: list[str] | None = None) -> list[SessionTask]:
     tasks: list[SessionTask] = []
     for year in seasons:
         sched = fastf1.get_event_schedule(year, backend="ergast")
@@ -126,6 +126,8 @@ def build_worklist(seasons: list[int]) -> list[SessionTask]:
                 code = SESSION_CODES.get(name)
                 if code is None:
                     print(f"[AVISO] Sesion desconocida '{name}' en {year} {ev['EventName']}")
+                    continue
+                if codes is not None and code not in codes:
                     continue
                 tasks.append(
                     SessionTask(
@@ -294,9 +296,10 @@ def run(
     throttle: float = 8.0,
     max_sessions: int = 0,
     retry_failed: bool = False,
+    codes: list[str] | None = None,
 ) -> dict[str, int]:
     _patch_rate_limits()
-    tasks = build_worklist(seasons)
+    tasks = build_worklist(seasons, codes=codes)
     print(f"Worklist: {len(tasks)} sesiones de {len(seasons)} temporadas", flush=True)
 
     stats = {"ok": 0, "skip": 0, "skip_failed": 0, "error": 0}

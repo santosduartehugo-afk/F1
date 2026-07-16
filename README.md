@@ -109,8 +109,11 @@ data/raw/
       ritmo+dispersión, hazard de DNF y caos/safety car. Bien calibrado (curva
       casi diagonal), bate a la parrilla en log-loss y en Brier de puntos.
       `scripts/06_simulate.py`
-- [ ] Opcionales: predictor "en vivo" del próximo GP, ratings flotantes de
-      piloto/coche (Elo/Kalman) para quali, ampliar histórico a 2018-2021
+- [x] Mejoras estructurales (v5) →
+      **[docs/06_mejoras_estructurales.md](docs/06_mejoras_estructurales.md)**:
+      ratings flotantes Elo e histórico ampliado 2018-2021 — **ninguno mejora**
+      (tercera confirmación del techo ρ≈0.68; el modelo está en su óptimo práctico)
+- [ ] Opcional: predictor "en vivo" del próximo GP con lo entrenado
 
 Decisiones de modelado acordadas (v1): target = posición final exacta (two-stage
 con hazard de DNF queda para v2); carreras mojadas incluidas con feature de lluvia

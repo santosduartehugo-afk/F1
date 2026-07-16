@@ -23,31 +23,29 @@ from f1pred.models.baseline import walk_forward
 
 from f1pred.features.build import RACE_FEATURES_V2
 
-# Ablación v3: cada grupo candidato se añade al modelo oficial v2 (delta) y se
-# queda solo si mejora diferencialmente (dev>0, holdout sin degradar).
-V3_GROUPS = {
-    "A_longrun": ["fp2_longrun_delta", "fp2_longrun_slope"],
-    "B_start": ["start_skill_prior"],
-    "C_trap": ["speed_trap_delta"],
-    "D_pit": ["team_pit_prior"],
-    "E_pace_tm": ["form_race_pace_tm"],
-    "F_wetxrain": ["wet_x_rain"],
-}
+# Ablación v5: ratings flotantes Elo. Añadidos al modelo oficial; entran solo si
+# mejoran diferencialmente (dev>0, holdout sin degradar).
+ELO_RACE = ["elo_driver", "elo_team"]
+ELO_QUALI = ["elo_quali"]
 
 RACE_VARIANTS = {
     "v2_official": (RACE_FEATURES_V2, "delta", "sample_weight"),
-    **{
-        f"v3_{key}": (RACE_FEATURES_V2 + cols, "delta", "sample_weight")
-        for key, cols in V3_GROUPS.items()
-    },
-    "v3_all": (
-        RACE_FEATURES_V2 + [c for cols in V3_GROUPS.values() for c in cols],
+    "v5_elo": (RACE_FEATURES_V2 + ELO_RACE, "delta", "sample_weight"),
+    # sustituir la forma memorizante por Elo (¿el rating flota mejor?)
+    "v5_elo_nodriver": (
+        [f for f in RACE_FEATURES_V2 if f != "driver_id"] + ELO_RACE,
         "delta",
         "sample_weight",
     ),
 }
 QUALI_VARIANTS = {
     "v1_ref": (QUALI_FEATURES, "regressor", None),
+    "v5_elo": (QUALI_FEATURES + ELO_QUALI, "regressor", None),
+    "v5_elo_nodriver": (
+        [f for f in QUALI_FEATURES if f != "driver_id"] + ELO_QUALI,
+        "regressor",
+        None,
+    ),
 }
 
 
@@ -143,8 +141,8 @@ def main() -> int:
         print(f"\n===== {name} (baseline: {baseline_col}) =====")
         print(table.to_string(index=False))
 
-        # Ablación: cada variante contra el modelo de referencia (pareado)
-        ref_name = "v2_official"
+        # Ablación: cada variante contra el modelo de referencia (el primero)
+        ref_name = next(iter(variants))
         if ref_name in bts and len(bts) > 1:
             ref = bts[ref_name][["event_idx", "spearman", "podium_hits", "winner_hit"]]
             abl = []
