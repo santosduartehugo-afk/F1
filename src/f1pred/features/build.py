@@ -88,11 +88,14 @@ RACE_FEATURES_V2 = [f for f in RACE_FEATURES if f not in RACE_DEAD] + RACE_NEW
 QUALI_FEATURES_V2 = QUALI_FEATURES
 
 
-def build_datasets(
+def assemble_master(
     seasons: list[int] | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Devuelve (master, quali_ds, race_ds)."""
-    master = build_master(seasons)
+    pending: tuple[int, int] | None = None,
+) -> pd.DataFrame:
+    """Master con todas las features. `pending=(year, round)` incluye un GP cuya
+    carrera aún NO se ha corrido (para predicción en directo): sus columnas de
+    resultado quedan NaN y la parrilla se aproxima del orden de quali."""
+    master = build_master(seasons, pending=pending)
     master = add_fp_features(master, seasons)
     master = add_longrun_features(master, seasons)
     # El contexto va ANTES del rolling: los priors de circuito (SC/reordenación)
@@ -125,6 +128,14 @@ def build_datasets(
         master["quali_pos"],
     )
     master["penalty_grid_delta"] = master["grid_pos"] - grid_ref
+    return master
+
+
+def build_datasets(
+    seasons: list[int] | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Devuelve (master, quali_ds, race_ds)."""
+    master = assemble_master(seasons)
 
     quali_ds = master[master["quali_pos"].notna()].copy()
     quali_ds["target"] = quali_ds["quali_pos"]

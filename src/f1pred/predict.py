@@ -1,7 +1,13 @@
-"""Predicción de un Gran Premio concreto: orden de quali + distribución de carrera.
+"""Predicción de un Gran Premio: orden de quali + distribución de carrera.
 
-Entrena los modelos oficiales SOLO con eventos anteriores al GP objetivo
-(igual que el backtest), así que reproduce lo que se habría predicho "en directo".
+Un único camino sirve para un GP pasado (muestra el resultado real al lado) y
+para uno futuro cuya carrera aún no se ha corrido: en ese caso se arma desde la
+quali/entrenos disponibles y la parrilla se aproxima del orden de clasificación.
+
+Los modelos se entrenan SOLO con eventos anteriores al GP objetivo (como en
+directo). Coherente con el diseño anti-leakage:
+  - QUALI se predice con entrenos + forma (no usa la quali ni la carrera).
+  - CARRERA se predice con entrenos + quali + forma (no usa la carrera).
 """
 
 from __future__ import annotations
@@ -9,57 +15,81 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from lightgbm import LGBMRegressor
-from scipy.stats import spearmanr
 
-from f1pred.config import PROCESSED_DIR
-from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V2, RACE_FEATURES_V2
+from f1pred.config import SEASONS
+from f1pred.data import loaders
+from f1pred.features.build import (
+    CATEGORICAL,
+    QUALI_FEATURES_V2,
+    RACE_FEATURES_V2,
+    assemble_master,
+)
 from f1pred.models.baseline import DEFAULT_PARAMS
 from f1pred.models.simulator import RaceSimulator
 
 
-def _resolve_event(ds: pd.DataFrame, year: int, event: str) -> tuple[int, str]:
-    hit = ds[(ds["year"] == year) & (ds["event"].str.contains(event, case=False, na=False))]
+def resolve_round(year: int, event: str) -> tuple[int, str]:
+    sessions = loaders.scan_sessions(seasons=[year])
+    if sessions.empty:
+        raise ValueError(f"No hay sesiones descargadas de {year}.")
+    hit = sessions[sessions["event"].str.contains(event, case=False, na=False)]
     if hit.empty:
-        opciones = sorted(ds[ds["year"] == year]["event"].unique())
         raise ValueError(
-            f"No encuentro '{event}' en {year}. Disponibles: {opciones}"
+            f"No encuentro '{event}' en {year}. Disponibles: "
+            f"{sorted(sessions['event'].unique())}"
         )
-    return int(hit["event_idx"].iloc[0]), str(hit["event"].iloc[0])
+    return int(hit["round"].iloc[0]), str(hit["event"].iloc[0])
 
 
-def _prep_categoricals(ds: pd.DataFrame) -> pd.DataFrame:
-    ds = ds.copy()
-    for c in CATEGORICAL:
-        if c in ds.columns:
-            ds[c] = ds[c].astype("category")
-    return ds
+class WeekendPrediction:
+    """Ensambla el master una vez (incluyendo el GP objetivo aunque su carrera
+    no exista) y sirve las predicciones de quali y carrera."""
 
+    def __init__(self, year: int, event: str, n_sims: int = 4000):
+        self.year = year
+        self.round, self.event_name = resolve_round(year, event)
+        seasons = sorted(set(SEASONS) | {year})
+        master = assemble_master(seasons=seasons, pending=(year, self.round))
+        for c in CATEGORICAL:
+            if c in master.columns:
+                master[c] = master[c].astype("category")
+        self.master = master
+        self.target = master[(master["year"] == year) & (master["round"] == self.round)].copy()
+        if self.target.empty:
+            raise ValueError(f"No hay datos del GP objetivo (¿descargaste {year} ronda {self.round}?).")
+        self.target_idx = int(self.target["event_idx"].iloc[0])
+        self.n_sims = n_sims
 
-def predict_quali(year: int, event: str, n_sims: int = 4000) -> pd.DataFrame:
-    ds = _prep_categoricals(pd.read_parquet(PROCESSED_DIR / "quali_dataset.parquet"))
-    target_idx, _ = _resolve_event(ds, year, event)
-    train, test = ds[ds["event_idx"] < target_idx], ds[ds["event_idx"] == target_idx]
-    if len(train) < 200:
-        raise ValueError("Muy pocos eventos previos para entrenar (elige un GP más tardío).")
-    model = LGBMRegressor(**DEFAULT_PARAMS)
-    model.fit(train[QUALI_FEATURES_V2], train["target"])
-    out = test[["abbr", "quali_pos"]].copy()
-    out["pred_score"] = model.predict(test[QUALI_FEATURES_V2])
-    out["pred_pos"] = out["pred_score"].rank(method="first").astype(int)
-    return out.sort_values("pred_pos")
+    @property
+    def label(self) -> str:
+        return f"{self.event_name} {self.year}"
 
+    def _train(self, target_col: str) -> pd.DataFrame:
+        tr = self.master[
+            (self.master["event_idx"] < self.target_idx) & (self.master[target_col].notna())
+        ].copy()
+        tr["target"] = tr[target_col]
+        return tr
 
-def predict_race(year: int, event: str, n_sims: int = 4000) -> pd.DataFrame:
-    ds = _prep_categoricals(pd.read_parquet(PROCESSED_DIR / "race_dataset.parquet"))
-    target_idx, _ = _resolve_event(ds, year, event)
-    train, test = ds[ds["event_idx"] < target_idx], ds[ds["event_idx"] == target_idx]
-    if len(train) < 200:
-        raise ValueError("Muy pocos eventos previos para entrenar (elige un GP más tardío).")
-    sim = RaceSimulator(RACE_FEATURES_V2, CATEGORICAL, n_sims=n_sims).fit(train)
-    return sim.probabilities(test).sort_values("e_pos")
+    def quali(self) -> pd.DataFrame:
+        train = self._train("quali_pos")
+        if len(train) < 200:
+            raise ValueError("Muy pocos eventos previos para entrenar quali.")
+        model = LGBMRegressor(**DEFAULT_PARAMS)
+        model.fit(train[QUALI_FEATURES_V2], train["target"])
+        out = self.target[["abbr", "quali_pos"]].copy()
+        out["pred_score"] = model.predict(self.target[QUALI_FEATURES_V2])
+        out["pred_pos"] = out["pred_score"].rank(method="first").astype(int)
+        return out.sort_values("pred_pos").reset_index(drop=True)
 
-
-def event_label(year: int, event: str) -> str:
-    ds = pd.read_parquet(PROCESSED_DIR / "race_dataset.parquet")
-    _, name = _resolve_event(ds, year, event)
-    return f"{name} {year}"
+    def race(self) -> pd.DataFrame:
+        if self.target["grid_pos"].isna().all():
+            raise ValueError("Aún no hay quali/parrilla para este GP; predice la quali primero.")
+        train = self._train("race_pos")
+        if len(train) < 200:
+            raise ValueError("Muy pocos eventos previos para entrenar carrera.")
+        train["sample_weight"] = train["green_frac"].clip(lower=0.3).fillna(1.0)
+        tgt = self.target.copy()
+        tgt["target"] = tgt["race_pos"]  # NaN si la carrera no se ha corrido
+        sim = RaceSimulator(RACE_FEATURES_V2, CATEGORICAL, n_sims=self.n_sims).fit(train)
+        return sim.probabilities(tgt).sort_values("e_pos").reset_index(drop=True)

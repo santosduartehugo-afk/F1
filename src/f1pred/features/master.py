@@ -49,9 +49,66 @@ def _drop_blank_driver(df: pd.DataFrame) -> pd.DataFrame:
     return df[ok].reset_index(drop=True)
 
 
-def build_master(seasons: list[int] | None = None) -> pd.DataFrame:
-    """Master con identidad, targets y resultados por sesión del finde."""
-    sessions = loaders.scan_sessions(seasons=seasons)
+# Columnas del frame base `race` (para construir un GP pendiente con outcomes NaN)
+_RACE_COLS = [
+    "year", "round", "event", "event_format", "driver_id", "team_id", "abbr",
+    "driver_number", "race_pos", "grid_pos", "classified_pos", "race_status",
+    "points", "is_dnf", "pit_lane_start",
+]
+
+
+def _pending_base(sessions: pd.DataFrame, year: int, round_: int) -> pd.DataFrame | None:
+    """Filas base de un GP cuya carrera aún no se ha corrido. Roster e identidad
+    de la Q (si ya se clasificó) o de la mejor FP disponible; parrilla aproximada
+    del orden de quali (NaN si aún no hay quali). Outcomes de carrera = NaN."""
+    ev = sessions[(sessions["year"] == year) & (sessions["round"] == round_)]
+    if ev.empty:
+        return None
+    for code in ("Q", "FP3", "FP2", "FP1"):
+        sub = ev[ev["code"] == code]
+        if sub.empty:
+            continue
+        r = _drop_blank_driver(
+            _results_by_code(ev, code).rename(columns={"DriverId": "driver_id"})
+        )
+        if r.empty:
+            continue
+        grid = r["Position"].to_numpy(dtype=float) if code == "Q" else np.nan
+        base = pd.DataFrame(
+            {
+                "year": year,
+                "round": round_,
+                "event": r["event"].to_numpy(),
+                "event_format": r["event_format"].to_numpy(),
+                "driver_id": r["driver_id"].to_numpy(),
+                "team_id": r["TeamId"].replace(TEAM_REBRANDS).to_numpy(),
+                "abbr": r["Abbreviation"].to_numpy(),
+                "driver_number": r["DriverNumber"].astype(str).to_numpy(),
+                "race_pos": np.nan,
+                "grid_pos": grid,
+                "classified_pos": np.nan,
+                "race_status": np.nan,
+                "points": np.nan,
+                "is_dnf": np.nan,
+                "pit_lane_start": 0,
+            }
+        )
+        return base[_RACE_COLS]
+    return None
+
+
+def build_master(
+    seasons: list[int] | None = None, pending: tuple[int, int] | None = None
+) -> pd.DataFrame:
+    """Master con identidad, targets y resultados por sesión del finde.
+
+    `pending=(year, round)` añade un GP cuya carrera aún no se ha corrido (para
+    predicción en directo): se construye desde la Q/FP disponibles, con outcomes
+    de carrera NaN, de modo que las features retardadas se computen para él."""
+    seasons_ext = seasons
+    if pending is not None and seasons is not None and pending[0] not in seasons:
+        seasons_ext = sorted(set(seasons) | {pending[0]})
+    sessions = loaders.scan_sessions(seasons=seasons_ext)
     if sessions.empty:
         raise RuntimeError("No hay sesiones exportadas en data/raw (¿descarga en curso?)")
 
@@ -94,6 +151,15 @@ def build_master(seasons: list[int] | None = None) -> pd.DataFrame:
     race["pit_lane_start"] = pit.astype(int)
     n_start = race.groupby(["year", "round"])["grid_pos"].transform("size")
     race.loc[pit, "grid_pos"] = n_start[pit]
+
+    # GP pendiente (carrera sin correr): añadir su base desde Q/FP
+    if pending is not None:
+        yr, rd = pending
+        exists = ((race["year"] == yr) & (race["round"] == rd)).any()
+        if not exists:
+            pb = _pending_base(sessions, yr, rd)
+            if pb is not None:
+                race = pd.concat([race, pb], ignore_index=True)
 
     # --- Quali: target de quali + tiempos por segmento ---
     q = _results_by_code(sessions, "Q")

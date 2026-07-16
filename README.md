@@ -53,6 +53,27 @@ Los scripts de `scripts/` están numerados en orden de ejecución:
 
 # Baseline LightGBM + backtest walk-forward (Spearman por carrera, podio, ganador)
 .venv\Scripts\python.exe scripts\04_train_baseline.py
+
+# Predecir un GP: orden de quali + distribución de carrera (P(gana)/P(podio)/...)
+.venv\Scripts\python.exe scripts\07_predict.py --year 2025 --event "Abu Dhabi"
+```
+
+### Predecir un GP futuro "en directo"
+
+El predictor sirve tanto para un GP pasado (muestra el resultado real al lado)
+como para uno que aún no se ha corrido. El diseño respeta el orden natural del
+fin de semana:
+
+- **Quali** se predice con entrenos + forma → ejecutar tras los libres.
+- **Carrera** se predice con entrenos + quali + forma → ejecutar tras la quali
+  (la parrilla se aproxima del orden de clasificación; ajustar a mano si hay
+  penalizaciones grandes).
+
+```powershell
+# 1. Descargar el finde hasta donde haya corrido (p. ej. tras la quali)
+.venv\Scripts\python.exe scripts\02_download_all.py --seasons 2026 --codes FP1 FP2 FP3 Q --skip-ergast
+# 2. Predecir (--only quali tras libres; ambos tras la quali)
+.venv\Scripts\python.exe scripts\07_predict.py --year 2026 --event "Bahrain"
 ```
 
 La primera ejecución descarga de la API de livetiming de F1 (la completa tarda
@@ -113,7 +134,10 @@ data/raw/
       **[docs/06_mejoras_estructurales.md](docs/06_mejoras_estructurales.md)**:
       ratings flotantes Elo e histórico ampliado 2018-2021 — **ninguno mejora**
       (tercera confirmación del techo ρ≈0.68; el modelo está en su óptimo práctico)
-- [ ] Opcional: predictor "en vivo" del próximo GP con lo entrenado
+- [x] Predictor de GP (`scripts/07_predict.py`): quali desde entrenos + carrera
+      (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
+      (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
+      de quali). Modo "pendiente" verificado end-to-end.
 
 Decisiones de modelado acordadas (v1): target = posición final exacta (two-stage
 con hazard de DNF queda para v2); carreras mojadas incluidas con feature de lluvia
