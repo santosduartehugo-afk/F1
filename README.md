@@ -103,8 +103,14 @@ data/raw/
       candidatos (long runs FP2, salida, velocidad punta, boxes, ritmo vs
       compañero, mojado×lluvia, P(SC) por circuito) — **ninguno mejora
       diferencialmente** al v2; el techo pre-carrera del ranking está en ρ≈0.68
-- [ ] v4 candidatos: simulación Monte Carlo (hazard DNF + prior SC), modelo de
-      podio dedicado, ampliar histórico a 2018-2021
+- [x] Simulador Monte Carlo (v4) →
+      **[docs/05_simulador_montecarlo.md](docs/05_simulador_montecarlo.md)**:
+      distribución de resultados (P(win)/P(podio)/P(puntos)/E[pos]/P(DNF)) con
+      ritmo+dispersión, hazard de DNF y caos/safety car. Bien calibrado (curva
+      casi diagonal), bate a la parrilla en log-loss y en Brier de puntos.
+      `scripts/06_simulate.py`
+- [ ] Opcionales: predictor "en vivo" del próximo GP, ratings flotantes de
+      piloto/coche (Elo/Kalman) para quali, ampliar histórico a 2018-2021
 
 Decisiones de modelado acordadas (v1): target = posición final exacta (two-stage
 con hazard de DNF queda para v2); carreras mojadas incluidas con feature de lluvia
