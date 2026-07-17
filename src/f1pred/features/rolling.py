@@ -20,6 +20,7 @@ HALFLIFE_EVENTS = 2.0   # semivida de la media exponencial, en eventos
 DNF_WINDOW = 10         # ventana de la tasa de DNF
 WET_MIN_LAPS = 5        # vueltas limpias en mojado mínimas por piloto/evento
 WET_MIN_DRIVERS = 10    # pilotos con dato mínimos para puntuar un evento mojado
+HIST_HALFLIFE_EDITIONS = 1.0  # semivida de los priors de circuito, en ediciones (v8)
 
 
 def _lagged_ewm(df: pd.DataFrame, by: str, col: str) -> pd.Series:
@@ -38,6 +39,33 @@ def _lagged_expanding(df: pd.DataFrame, by, col: str) -> pd.Series:
     return df.groupby(by, sort=False)[col].transform(
         lambda s: s.shift(1).expanding(min_periods=1).mean()
     )
+
+
+def _lagged_ewm_hl(df: pd.DataFrame, by, col: str, halflife: float) -> pd.Series:
+    """EWM retardada con semivida explícita (para priors de circuito: una
+    muestra por edición ≈ por año, así el peso decae con la era)."""
+    return df.groupby(by, sort=False)[col].transform(
+        lambda s: s.shift(1).ewm(halflife=halflife, min_periods=1).mean()
+    )
+
+
+def _circuit_key(master: pd.DataFrame) -> pd.Series:
+    """Clave de CIRCUITO para los priors: el nombre del evento miente cuando el
+    calendario renombra o muda la sede. Casos en la ventana 2022-2026:
+    - 'Spanish GP' ≤2025 = Barcelona; en 2026 Barcelona corre como
+      'Barcelona GP' y 'Spanish GP' pasa a ser Madrid (trazado NUEVO).
+    - 'Brazilian GP' (2026) = 'São Paulo GP' (Interlagos)."""
+    key = master["event"].astype(str)
+    is_madrid = (key == "Spanish Grand Prix") & (master["year"] >= 2026)
+    key = key.replace(
+        {
+            "Spanish Grand Prix": "circuit:barcelona",
+            "Barcelona Grand Prix": "circuit:barcelona",
+            "Brazilian Grand Prix": "circuit:interlagos",
+            "São Paulo Grand Prix": "circuit:interlagos",
+        }
+    )
+    return key.mask(is_madrid, "circuit:madrid")
 
 
 def _pace_by_event(
@@ -234,10 +262,36 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
         how="left",
     )
 
-    # --- Histórico en el circuito (mismo EventName, eventos estrictamente previos) ---
+    # --- Histórico en el circuito (misma sede física, eventos estrictamente previos) ---
+    # circuit_key en vez del nombre del evento: los renombres de 2026 rompían la
+    # clave (Barcelona GP perdía su historia; el Spanish GP de Madrid heredaba
+    # la de Barcelona). Ver _circuit_key.
+    master["circuit_key"] = _circuit_key(master)
     for src, dst in (("race_pos", "hist_driver_race_pos"), ("quali_pos", "hist_driver_quali_pos")):
-        master[dst] = _lagged_expanding(master, ["driver_id", "event"], src)
-    master["hist_team_race_pos"] = _lagged_expanding(master, ["team_id", "event"], "race_pos")
+        master[dst] = _lagged_expanding(master, ["driver_id", "circuit_key"], src)
+    master["hist_team_race_pos"] = _lagged_expanding(master, ["team_id", "circuit_key"], "race_pos")
+
+    # v8: priors de circuito con decaimiento por EDICIÓN (~año) — el histórico
+    # plano mezcla eras reglamentarias (el coche que dominaba aquí en 2022-24
+    # puede no existir en 2026). Sufijo _d1 = semivida 1 edición, _d2 = 2.
+    for hl, suf in ((1.0, "_d1"), (2.0, "_d2")):
+        for src, dst in (
+            ("race_pos", f"hist_driver_race_pos{suf}"),
+            ("quali_pos", f"hist_driver_quali_pos{suf}"),
+        ):
+            master[dst] = _lagged_ewm_hl(master, ["driver_id", "circuit_key"], src, hl)
+        master[f"hist_team_race_pos{suf}"] = _lagged_ewm_hl(
+            master, ["team_id", "circuit_key"], "race_pos", hl
+        )
+    # rendimiento del COCHE en el circuito (ritmo, no posición), decaído:
+    # media por equipo/evento del delta % de ritmo de carrera → EWM por sede
+    master["_team_pace_ev"] = master.groupby(["event_idx", "team_id"], sort=False)[
+        "race_pace_delta"
+    ].transform("mean")
+    master["hist_team_race_pace_d1"] = _lagged_ewm_hl(
+        master, ["team_id", "circuit_key"], "_team_pace_ev", 1.0
+    )
+    master = master.drop(columns=["_team_pace_ev"])
 
     # --- Priors de circuito: caos (SC) y reordenación en pista ---
     # green_frac llega del contexto (build lo mergea antes); es outcome del
@@ -246,7 +300,7 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
         ev = (
             master.groupby("event_idx", sort=False)
             .agg(
-                event=("event", "first"),
+                event=("circuit_key", "first"),
                 ev_green=("green_frac", "first"),
                 ev_had_sc=("had_sc", "first"),
                 ev_reorder=("grid_gain", lambda s: s.abs().mean()),
@@ -257,7 +311,9 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
         ev["circuit_sc_prior"] = _lagged_expanding(ev, "event", "ev_green")
         ev["circuit_reorder_prior"] = _lagged_expanding(ev, "event", "ev_reorder")
         # P(>=1 SC/VSC) histórica del circuito — la formulación literal de
-        # "probabilidad de safety car" (complementa la intensidad de sc_prior)
+        # "probabilidad de safety car" (complementa la intensidad de sc_prior).
+        # Estos priors son propiedades del TRAZADO (estables entre eras):
+        # se quedan expanding sin decaer, solo con la clave de sede corregida.
         ev["circuit_sc_rate"] = _lagged_expanding(ev, "event", "ev_had_sc")
         master = master.merge(
             ev[["event_idx", "circuit_sc_prior", "circuit_reorder_prior", "circuit_sc_rate"]],

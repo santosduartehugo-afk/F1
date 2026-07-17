@@ -12,7 +12,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 import pandas as pd
 
 from f1pred.config import PROCESSED_DIR
-from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V2, RACE_FEATURES_V2
+from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V3, RACE_FEATURES_V3
 from f1pred.models.baseline import (
     QUALI_PARAMS,
     RACE_PARAMS,
@@ -30,8 +30,8 @@ def main() -> int:
     # Modelos oficiales: quali = regresor v1 (docs/03) con QUALI_PARAMS (docs/07);
     # carrera = delta-vs-parrilla con features v2 (docs/03) y RACE_PARAMS (docs/07)
     for name, filename, features, weight_col, model_type, params in (
-        ("QUALI", "quali_dataset.parquet", QUALI_FEATURES_V2, None, "regressor", QUALI_PARAMS),
-        ("RACE", "race_dataset.parquet", RACE_FEATURES_V2, "sample_weight", "delta", RACE_PARAMS),
+        ("QUALI", "quali_dataset.parquet", QUALI_FEATURES_V3, None, "regressor", QUALI_PARAMS),
+        ("RACE", "race_dataset.parquet", RACE_FEATURES_V3, "sample_weight", "delta", RACE_PARAMS),
     ):
         ds = pd.read_parquet(PROCESSED_DIR / filename)
         bt = walk_forward(

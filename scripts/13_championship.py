@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 from f1pred.config import PROCESSED_DIR, RAW_DIR
-from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V2, RACE_FEATURES_V2
+from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V3, RACE_FEATURES_V3
 from f1pred.models.baseline import RECENCY_HALFLIFE
 from f1pred.models.quali_sim import QualiSimulator
 from f1pred.models.simulator import RaceSimulator
@@ -54,9 +54,24 @@ SESSION_NAN = [
     "q_track_temp", "q_rain_any", "fcst_rain_prob", "fcst_precip_mm",
     "fcst_temp", "wet_x_fcst", "wet_x_rain",
 ]
-CIRCUIT_DRIVER = ["hist_driver_race_pos", "hist_driver_quali_pos"]
-CIRCUIT_TEAM = ["hist_team_race_pos"]
+CIRCUIT_DRIVER = [
+    "hist_driver_race_pos", "hist_driver_quali_pos",
+    "hist_driver_race_pos_d1", "hist_driver_quali_pos_d1",
+    "hist_driver_race_pos_d2", "hist_driver_quali_pos_d2",
+]
+CIRCUIT_TEAM = [
+    "hist_team_race_pos", "hist_team_race_pos_d1", "hist_team_race_pos_d2",
+    "hist_team_race_pace_d1",
+]
 CIRCUIT_EVENT = ["circuit_sc_prior", "circuit_reorder_prior", "circuit_sc_rate"]
+# clave de sede de las carreras futuras (mismos aliases que rolling._circuit_key;
+# incluye el nombre post-EVENT_ALIASES porque el lookup ocurre tras aplicarlos)
+FUTURE_CIRCUIT_KEY = {
+    "Brazilian Grand Prix": "circuit:interlagos",
+    "São Paulo Grand Prix": "circuit:interlagos",
+    "Barcelona Grand Prix": "circuit:barcelona",
+    "Spanish Grand Prix": "circuit:madrid",  # Madrid: nuevo, sin historia
+}
 
 
 def calendar_from_meta() -> list[tuple[int, str, str]]:
@@ -114,9 +129,11 @@ def build_future_rows(
             rows[c] = np.nan
     rows["penalty_grid_delta"] = 0.0
 
-    # historial del circuito: de la edición más reciente del mismo evento
-    past = master[(master["event"] == event) & (master["year"] < YEAR)]
-    if event in NEW_CIRCUITS or past.empty:
+    # historial del circuito: de la edición más reciente de la misma SEDE
+    # (circuit_key absorbe los renombres 2026; Madrid no tiene pasado → NaN)
+    ckey = FUTURE_CIRCUIT_KEY.get(event, event)
+    past = master[(master["circuit_key"] == ckey) & (master["year"] < YEAR)]
+    if past.empty:
         for c in CIRCUIT_DRIVER + CIRCUIT_TEAM + CIRCUIT_EVENT:
             rows[c] = np.nan
         return rows
@@ -165,7 +182,7 @@ def main() -> int:
     qtrain = master[master["quali_pos"].notna()].copy()
     qtrain["target"] = qtrain["quali_pos"]
     qtrain["sample_weight"] = 0.5 ** ((ref_idx - qtrain["event_idx"]) / RECENCY_HALFLIFE)
-    qsim = QualiSimulator(QUALI_FEATURES_V2, n_sims=S).fit(qtrain)
+    qsim = QualiSimulator(QUALI_FEATURES_V3, n_sims=S).fit(qtrain)
 
     rtrain = master[master["race_pos"].notna()].copy()
     rtrain["target"] = rtrain["race_pos"]
@@ -173,7 +190,7 @@ def main() -> int:
         rtrain["green_frac"].clip(lower=0.3).fillna(1.0)
         * 0.5 ** ((ref_idx - rtrain["event_idx"]) / RECENCY_HALFLIFE)
     )
-    rsim = RaceSimulator(RACE_FEATURES_V2, CATEGORICAL, n_sims=S).fit(rtrain)
+    rsim = RaceSimulator(RACE_FEATURES_V3, CATEGORICAL, n_sims=S).fit(rtrain)
 
     n = len(base)
     race_lut = points_lookup(RACE_POINTS, n)

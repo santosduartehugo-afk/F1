@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from f1pred.config import PROCESSED_DIR
-from f1pred.features.build import QUALI_FEATURES_V2
+from f1pred.features.build import QUALI_FEATURES_V3
 from f1pred.models.quali_sim import QualiSimulator
 from f1pred.models.sim_backtest import _brier, _logloss
 
@@ -43,7 +43,7 @@ def main() -> int:
         test = ds[ds["event_idx"] == e]
         if len(test) < 10 or len(train) < 200:
             continue
-        sim = QualiSimulator(QUALI_FEATURES_V2, n_sims=args.n_sims).fit(train)
+        sim = QualiSimulator(QUALI_FEATURES_V3, n_sims=args.n_sims).fit(train)
         probs = sim.probabilities(test)
         probs["event_idx"] = int(e)
         probs["year"] = int(test["year"].iloc[0])

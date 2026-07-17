@@ -87,6 +87,27 @@ RACE_FEATURES_V2 = [f for f in RACE_FEATURES if f not in RACE_DEAD] + RACE_NEW
 # Quali oficial: sigue siendo v1 (las variantes v2 no batieron a form_quali_pos)
 QUALI_FEATURES_V2 = QUALI_FEATURES
 
+# --- v8 (docs/09): priors de circuito con conciencia de era ---
+# El histórico plano por circuito mezcla eras reglamentarias (lo destapó el
+# benchmark vs mercado: Verstappen "pole eterno" en Spa con un coche de 2022-24).
+# Carrera: decaimiento con semivida 2 ediciones. Quali: semivida 1 edición
+# + ritmo del COCHE en el circuito (hist_team_race_pace_d1) — dev y holdout
+# mejoran en ambos (ablación scripts/14).
+def _swap(features: list[str], mapping: dict[str, str]) -> list[str]:
+    return [mapping.get(f, f) for f in features]
+
+
+RACE_FEATURES_V3 = _swap(
+    RACE_FEATURES_V2,
+    {"hist_driver_race_pos": "hist_driver_race_pos_d2",
+     "hist_team_race_pos": "hist_team_race_pos_d2"},
+)
+QUALI_FEATURES_V3 = _swap(
+    QUALI_FEATURES_V2,
+    {"hist_driver_quali_pos": "hist_driver_quali_pos_d1",
+     "hist_team_race_pos": "hist_team_race_pos_d1"},
+) + ["hist_team_race_pace_d1"]
+
 
 def assemble_master(
     seasons: list[int] | None = None,

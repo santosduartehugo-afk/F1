@@ -138,6 +138,12 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v8 → **[docs/09_v8_priors_era.md](docs/09_v8_priors_era.md)**:
+      **priors de circuito con conciencia de era ADOPTADOS** (clave de sede
+      corregida para los renombres 2026 + decaimiento por edición + ritmo del
+      coche en el circuito para quali). Quali ρ=0.736 (mediana 0.774), carrera
+      ρ=0.690; el simulador también mejora. Listas oficiales
+      `QUALI_FEATURES_V3`/`RACE_FEATURES_V3`.
 - [x] Tanda v7 → **[docs/08_v7_recencia_campeonato.md](docs/08_v7_recencia_campeonato.md)**:
       **peso por recencia ADOPTADO** (halflife 22 eventos: mejora dev y holdout
       en ambos modelos); simulador de quali con P(pole)/P(Q3) calibradas
