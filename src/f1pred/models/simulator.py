@@ -26,7 +26,7 @@ from lightgbm import LGBMRegressor
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
 
-from f1pred.models.baseline import DEFAULT_PARAMS
+from f1pred.models.baseline import RACE_PARAMS
 
 DNF_BASE_FEATURES = ["dnf_rate_team", "dnf_rate_driver", "grid_pos"]
 P_DNF_CLIP = (0.02, 0.55)
@@ -34,10 +34,29 @@ POINTS_TOP = 10
 
 
 def _wet_flag(df: pd.DataFrame) -> np.ndarray:
-    return (df["pre_start_rain_frac"].fillna(0).to_numpy() > 0.1).astype(float)
+    """Mojado para el hazard de DNF. En backtest usa la ventana pre-salida del
+    stream de la carrera; para un GP futuro eso aún no existe → fallback al
+    pronóstico externo (open-meteo), única señal de lluvia disponible en vivo."""
+    pre = df["pre_start_rain_frac"]
+    wet = pre.fillna(0).to_numpy() > 0.1
+    if "fcst_rain_prob" in df.columns:
+        fallback = pre.isna().to_numpy() & (df["fcst_rain_prob"].fillna(0).to_numpy() > 0.5)
+        wet = wet | fallback
+    return wet.astype(float)
 
 
 class RaceSimulator:
+    """Opciones (todas medibles vía Brier/log-loss, off por defecto = v4):
+
+    - circuit_sigma: escala la dispersión del ritmo con la reordenación histórica
+      del circuito (Mónaco barajea poco, Bakú mucho) vía regresión |resid| ~
+      circuit_reorder_prior sobre los residuos OOF del train.
+    - t_dof: ruido t-Student (colas gordas) en vez de gaussiano, normalizado a
+      la misma varianza. Los descalabros son más comunes que en una normal.
+    - team_dnf_rho: correlación intra-equipo de los abandonos vía cópula normal
+      (mismo motor/piezas → los fallos no son independientes).
+    """
+
     def __init__(
         self,
         pace_features: list[str],
@@ -45,12 +64,20 @@ class RaceSimulator:
         n_sims: int = 4000,
         seed: int = 42,
         params: dict | None = None,
+        circuit_sigma: bool = False,
+        t_dof: int | None = None,
+        team_dnf_rho: float = 0.0,
     ):
         self.pace_features = pace_features
         self.categorical = categorical
         self.n_sims = n_sims
         self.seed = seed
-        self.params = {**DEFAULT_PARAMS, **(params or {})}
+        self.params = {**RACE_PARAMS, **(params or {})}
+        self.circuit_sigma = circuit_sigma
+        if t_dof is not None and t_dof <= 2:
+            raise ValueError("t_dof debe ser > 2 (varianza finita para poder normalizar)")
+        self.t_dof = t_dof
+        self.team_dnf_rho = float(team_dnf_rho)
 
     # --- pace helpers ---
     def _grid(self, df: pd.DataFrame) -> np.ndarray:
@@ -103,6 +130,21 @@ class RaceSimulator:
         self.sigma_sc = float(np.std(r_sc)) if len(r_sc) > 30 else self.sigma_clean * 1.3
         self.sigma_sc = max(self.sigma_sc, self.sigma_clean)  # el caos nunca reduce dispersión
 
+        # sigma dependiente del circuito: |resid| ~ a + b * circuit_reorder_prior
+        # (ajustada sobre residuos OOF de finishers; predicción clipada a [0.5x, 2x]).
+        # Solo carreras SIN safety car: los circuitos con reorder alto son también
+        # los propensos a SC, y el multiplicador sigma_sc/sigma_clean ya cubre eso
+        # en simulate() — mezclar ambas contaría el caos dos veces.
+        self._sigma_coef = None
+        if self.circuit_sigma and "circuit_reorder_prior" in train.columns:
+            rp = train["circuit_reorder_prior"].to_numpy(dtype=float)
+            m = finisher & ~had_sc & np.isfinite(rp) & np.isfinite(resid)
+            if m.sum() > 100:
+                A = np.column_stack([np.ones(m.sum()), rp[m]])
+                coef, *_ = np.linalg.lstsq(A, np.abs(resid[m]), rcond=None)
+                # |resid| medio de una normal = sigma * sqrt(2/pi)
+                self._sigma_coef = coef / np.sqrt(2.0 / np.pi)
+
         # 3. hazard de DNF (logístico calibrado)
         dnf_mask = train["is_dnf"].notna()
         sub = train[dnf_mask]
@@ -138,9 +180,42 @@ class RaceSimulator:
         rng = np.random.RandomState(self.seed + int(race["event_idx"].iloc[0]))
         S = self.n_sims
         is_sc = rng.random(S) < p_sc
-        sigma = np.where(is_sc, self.sigma_sc, self.sigma_clean)
-        merit = pred[None, :] + rng.standard_normal((S, n)) * sigma[:, None]
-        dnf = rng.random((S, n)) < p_dnf[None, :]
+
+        sigma_clean, sigma_sc = self.sigma_clean, self.sigma_sc
+        if self._sigma_coef is not None and "circuit_reorder_prior" in race.columns:
+            rp = float(race["circuit_reorder_prior"].iloc[0]) if np.isfinite(
+                race["circuit_reorder_prior"].iloc[0]
+            ) else np.nan
+            if np.isfinite(rp):
+                s = float(self._sigma_coef[0] + self._sigma_coef[1] * rp)
+                s = float(np.clip(s, 0.5 * self.sigma_clean, 2.0 * self.sigma_clean))
+                ratio = self.sigma_sc / self.sigma_clean
+                sigma_clean, sigma_sc = s, s * ratio
+        sigma = np.where(is_sc, sigma_sc, sigma_clean)
+
+        if self.t_dof:
+            # t-Student normalizada a varianza unitaria (colas gordas honestas)
+            noise = rng.standard_t(self.t_dof, (S, n)) / np.sqrt(
+                self.t_dof / (self.t_dof - 2.0)
+            )
+        else:
+            noise = rng.standard_normal((S, n))
+        merit = pred[None, :] + noise * sigma[:, None]
+
+        if self.team_dnf_rho > 0:
+            # cópula normal por equipo: fallos intra-equipo correlacionados
+            from scipy.stats import norm
+
+            teams = race["team_id"].astype(str).to_numpy()
+            _, team_idx = np.unique(teams, return_inverse=True)
+            z_team = rng.standard_normal((S, team_idx.max() + 1))
+            rho = self.team_dnf_rho
+            # con pesos sqrt, corr(z_i, z_j) intra-equipo = rho exactamente
+            # (con pesos lineales sería rho², y el parámetro mentiría)
+            z = np.sqrt(rho) * z_team[:, team_idx] + np.sqrt(1 - rho) * rng.standard_normal((S, n))
+            dnf = norm.cdf(z) < p_dnf[None, :]
+        else:
+            dnf = rng.random((S, n)) < p_dnf[None, :]
         u = rng.random((S, n))  # instante de retirada (menor = antes = peor clasificado)
         BIG = 1e6
         key = np.where(dnf, BIG + (1.0 - u), merit)

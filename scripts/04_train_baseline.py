@@ -13,7 +13,7 @@ import pandas as pd
 
 from f1pred.config import PROCESSED_DIR
 from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V2, RACE_FEATURES_V2
-from f1pred.models.baseline import summarize, walk_forward
+from f1pred.models.baseline import QUALI_PARAMS, RACE_PARAMS, summarize, walk_forward
 
 
 def main() -> int:
@@ -21,11 +21,11 @@ def main() -> int:
     parser.add_argument("--min-train-events", type=int, default=25)
     args = parser.parse_args()
 
-    # Modelos oficiales tras los experimentos de docs/03: quali = regresor v1;
-    # carrera = delta-vs-parrilla con features v2
-    for name, filename, features, weight_col, model_type in (
-        ("QUALI", "quali_dataset.parquet", QUALI_FEATURES_V2, None, "regressor"),
-        ("RACE", "race_dataset.parquet", RACE_FEATURES_V2, "sample_weight", "delta"),
+    # Modelos oficiales: quali = regresor v1 (docs/03) con QUALI_PARAMS (docs/07);
+    # carrera = delta-vs-parrilla con features v2 (docs/03) y RACE_PARAMS (docs/07)
+    for name, filename, features, weight_col, model_type, params in (
+        ("QUALI", "quali_dataset.parquet", QUALI_FEATURES_V2, None, "regressor", QUALI_PARAMS),
+        ("RACE", "race_dataset.parquet", RACE_FEATURES_V2, "sample_weight", "delta", RACE_PARAMS),
     ):
         ds = pd.read_parquet(PROCESSED_DIR / filename)
         bt = walk_forward(
@@ -35,6 +35,7 @@ def main() -> int:
             min_train_events=args.min_train_events,
             sample_weight_col=weight_col,
             model_type=model_type,
+            params=params,
         )
         bt.to_csv(PROCESSED_DIR / f"backtest_{name.lower()}.csv", index=False)
         print(f"\n=== {name} ===")

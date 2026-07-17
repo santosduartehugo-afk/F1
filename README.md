@@ -138,6 +138,15 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v6 → **[docs/07_v6_meteo_tuning.md](docs/07_v6_meteo_tuning.md)**:
+      pronóstico meteo externo (open-meteo) NO entra al ranking — la revisión
+      adversarial demostró además que la Historical Forecast API es
+      cuasi-observación (leakage); queda solo como fallback de mojado del
+      simulador para GPs futuros. Sofisticaciones del simulador (sigma por
+      circuito, t-Student, DNF correlacionado) = ruido, no se adoptan. **Tuning
+      de hiperparámetros ADOPTADO en ambos modelos** (`RACE_PARAMS`/
+      `QUALI_PARAMS`): dev +0.018/+0.022 sin degradar holdout, y el simulador
+      mejora todas sus métricas probabilísticas (ll_mean 0.275→0.263 total).
 
 Decisiones de modelado acordadas (v1): target = posición final exacta (two-stage
 con hazard de DNF queda para v2); carreras mojadas incluidas con feature de lluvia

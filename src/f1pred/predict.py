@@ -24,7 +24,7 @@ from f1pred.features.build import (
     RACE_FEATURES_V2,
     assemble_master,
 )
-from f1pred.models.baseline import DEFAULT_PARAMS
+from f1pred.models.baseline import QUALI_PARAMS
 from f1pred.models.simulator import RaceSimulator
 
 
@@ -75,7 +75,7 @@ class WeekendPrediction:
         train = self._train("quali_pos")
         if len(train) < 200:
             raise ValueError("Muy pocos eventos previos para entrenar quali.")
-        model = LGBMRegressor(**DEFAULT_PARAMS)
+        model = LGBMRegressor(**QUALI_PARAMS)
         model.fit(train[QUALI_FEATURES_V2], train["target"])
         out = self.target[["abbr", "quali_pos"]].copy()
         out["pred_score"] = model.predict(self.target[QUALI_FEATURES_V2])

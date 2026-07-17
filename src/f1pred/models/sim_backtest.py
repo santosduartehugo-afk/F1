@@ -45,8 +45,10 @@ def simulate_backtest(
     min_train_events: int = 25,
     n_sims: int = 4000,
     seed: int = 42,
+    **sim_kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Devuelve (probs_por_piloto, metricas_por_carrera)."""
+    """Devuelve (probs_por_piloto, metricas_por_carrera). sim_kwargs se pasan
+    a RaceSimulator (circuit_sigma, t_dof, team_dnf_rho...)."""
     ds = ds.sort_values("event_idx").reset_index(drop=True).copy()
     for c in categorical:
         if c in ds.columns:
@@ -59,12 +61,15 @@ def simulate_backtest(
         test = ds[ds["event_idx"] == e]
         if len(test) < 10 or len(train) < 200:
             continue
-        sim = RaceSimulator(pace_features, categorical, n_sims=n_sims, seed=seed).fit(train)
+        sim = RaceSimulator(
+            pace_features, categorical, n_sims=n_sims, seed=seed, **sim_kwargs
+        ).fit(train)
         pr = sim.probabilities(test).reset_index(drop=True)
         for key, cutoff in TARGETS.items():
             pr[f"base_{key}"] = _grid_baseline(train, test, cutoff)
             pr[f"y_{key}"] = (pr["actual"] <= cutoff).astype(int)
         pr["event_idx"] = int(e)
+        pr["year"] = int(test["year"].iloc[0])
         probs.append(pr)
 
         rho = spearmanr(pr["actual"], pr["e_pos"].rank(method="first")).statistic

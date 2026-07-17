@@ -25,6 +25,38 @@ DEFAULT_PARAMS = {
     "random_state": 42,
 }
 
+# Adoptados por búsqueda aleatoria (scripts/10_tune.py; selección por dev 23-24,
+# veto de holdout 25-26). Valores exactos del sorteo — redondearlos cambiaría el
+# modelo evaluado. Perfil común: más regularización que el default (dataset ~2k filas).
+
+# CARRERA (delta-vs-parrilla), cfg 14: dev 0.695→0.713, holdout 0.640→0.644.
+# También mejora las 6 métricas probabilísticas del simulador en ambos segmentos.
+RACE_PARAMS = {
+    **DEFAULT_PARAMS,
+    "n_estimators": 200,
+    "learning_rate": 0.02133541530869749,
+    "num_leaves": 23,
+    "min_child_samples": 40,
+    "subsample": 0.7021429825836996,
+    "colsample_bytree": 0.768102733469014,
+    "reg_alpha": 0.024513687990780905,
+    "reg_lambda": 0.0015640414586746186,
+}
+
+# QUALI (regresor v1), cfg 16: dev 0.682→0.704, holdout 0.753→0.752 (−0.001,
+# dentro de la tolerancia pre-declarada de −0.005).
+QUALI_PARAMS = {
+    **DEFAULT_PARAMS,
+    "n_estimators": 200,
+    "learning_rate": 0.027400812935543934,
+    "num_leaves": 63,
+    "min_child_samples": 40,
+    "subsample": 0.8525055027665168,
+    "colsample_bytree": 0.6474519281494304,
+    "reg_alpha": 0.004409238121848638,
+    "reg_lambda": 0.46854602168086684,
+}
+
 
 def _prepare(ds: pd.DataFrame, features: list[str], categorical: list[str]) -> pd.DataFrame:
     # Orden por evento: imprescindible para los grupos del ranker
@@ -79,12 +111,15 @@ def walk_forward(
     params: dict | None = None,
     sample_weight_col: str | None = None,
     model_type: str = "regressor",
+    train_target_col: str | None = None,
 ) -> pd.DataFrame:
     """Backtest walk-forward. Devuelve métricas por evento de test.
 
     model_type: 'regressor' (posición), 'ranker' (LambdaRank por evento) o
     'delta' (regresión de posición−parrilla, anclada a la parrilla).
     El sample_weight no aplica al ranker (semántica por grupo ambigua en LGBM).
+    train_target_col: entrenar sobre otra columna (p. ej. quali_gap_pct, con más
+    señal por ser continua) pero evaluar SIEMPRE contra 'target'. Solo regressor.
     """
     ds = _prepare(ds, features, categorical)
     params = {**DEFAULT_PARAMS, **(params or {})}
@@ -97,7 +132,14 @@ def walk_forward(
         if len(test) < 10 or len(train) < 200:
             continue
         weight = train[sample_weight_col] if sample_weight_col and model_type != "ranker" else None
-        pred = _fit_predict(train, test, features, params, model_type, weight)
+        if train_target_col is not None and model_type == "regressor":
+            fit_train = train[train[train_target_col].notna()].copy()
+            fit_train["target"] = fit_train[train_target_col]
+            # el peso se recalcula tras el filtro de NaN para mantener alineación
+            w = fit_train[sample_weight_col] if sample_weight_col else None
+            pred = _fit_predict(fit_train, test, features, params, model_type, w)
+        else:
+            pred = _fit_predict(train, test, features, params, model_type, weight)
 
         actual = test["target"].to_numpy()
         pred_rank = pd.Series(pred).rank(method="first").to_numpy()

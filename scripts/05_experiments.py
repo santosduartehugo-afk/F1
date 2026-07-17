@@ -23,29 +23,17 @@ from f1pred.models.baseline import walk_forward
 
 from f1pred.features.build import RACE_FEATURES_V2
 
-# Ablación v5: ratings flotantes Elo. Añadidos al modelo oficial; entran solo si
-# mejoran diferencialmente (dev>0, holdout sin degradar).
-ELO_RACE = ["elo_driver", "elo_team"]
-ELO_QUALI = ["elo_quali"]
+# Ablación v6: pronóstico meteorológico externo (open-meteo) — información NUEVA.
+FCST = ["fcst_rain_prob", "fcst_precip_mm", "fcst_temp"]
+FCST_INT = FCST + ["wet_x_fcst"]
 
 RACE_VARIANTS = {
     "v2_official": (RACE_FEATURES_V2, "delta", "sample_weight"),
-    "v5_elo": (RACE_FEATURES_V2 + ELO_RACE, "delta", "sample_weight"),
-    # sustituir la forma memorizante por Elo (¿el rating flota mejor?)
-    "v5_elo_nodriver": (
-        [f for f in RACE_FEATURES_V2 if f != "driver_id"] + ELO_RACE,
-        "delta",
-        "sample_weight",
-    ),
+    "v6_fcst": (RACE_FEATURES_V2 + FCST, "delta", "sample_weight"),
+    "v6_fcst_int": (RACE_FEATURES_V2 + FCST_INT, "delta", "sample_weight"),
 }
 QUALI_VARIANTS = {
     "v1_ref": (QUALI_FEATURES, "regressor", None),
-    "v5_elo": (QUALI_FEATURES + ELO_QUALI, "regressor", None),
-    "v5_elo_nodriver": (
-        [f for f in QUALI_FEATURES if f != "driver_id"] + ELO_QUALI,
-        "regressor",
-        None,
-    ),
 }
 
 
@@ -77,7 +65,7 @@ def compare(bt: pd.DataFrame, base: pd.DataFrame, variant: str) -> list[dict]:
     out = []
     for segment, sub in (
         ("dev 23-24", m[m["year"] <= 2024]),
-        ("holdout 25", m[m["year"] == 2025]),
+        ("holdout 25-26", m[m["year"] >= 2025]),  # mismo corte que 09/10
         ("total", m),
     ):
         if sub.empty:

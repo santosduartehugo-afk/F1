@@ -120,6 +120,23 @@ def assemble_master(
     rain_signal = master[["rain_prob", "pre_start_rain_frac"]].fillna(0).max(axis=1)
     master["wet_x_rain"] = master["wet_skill_prior"] * rain_signal
 
+    # Pronóstico meteorológico externo (open-meteo, archivo de pronósticos):
+    # única información genuinamente nueva — ataca la debilidad nº1 (lluvia)
+    from f1pred.data.weather_forecast import load_forecasts
+
+    fcst = load_forecasts()
+    if not fcst.empty:
+        master = master.merge(fcst, on=["year", "round"], how="left")
+    else:
+        for c in ("fcst_rain_prob", "fcst_precip_mm", "fcst_temp"):
+            master[c] = np.nan
+    # precipitation_probability solo existe en el archivo desde ~mediados de
+    # 2024; los mm tienen cobertura total. Proxy monótono donde falte:
+    # 0 mm→0, ~3 mm en la ventana de carrera→saturado a 1.
+    proxy = (master["fcst_precip_mm"] / 3.0).clip(0, 1)
+    master["fcst_rain_prob"] = master["fcst_rain_prob"].fillna(proxy)
+    master["wet_x_fcst"] = master["wet_skill_prior"] * master["fcst_rain_prob"].fillna(0)
+
     # En sprint-2022 la parrilla del GP la fija la Sprint, no la Q (doc §1):
     # la referencia correcta para detectar penalización depende del formato.
     grid_ref = np.where(
