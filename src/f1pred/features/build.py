@@ -131,6 +131,11 @@ QUALI_FEATURES_V4 = _swap(
 # ya lo cubren); en quali sí (ablación scripts/16, tras el fix sauber→audi).
 QUALI_FEATURES_V5 = QUALI_FEATURES_V4 + ["form_pace_pos"]
 
+# --- v12 (docs/13): gating de FP mojada en quali ---
+# El gap de una FP mojada mide mal (auditoría): en quali entra la versión
+# "gated" (NaN si la sesión usada fue mojada). En carrera no mejoró.
+QUALI_FEATURES_V6 = _swap(QUALI_FEATURES_V5, {"fp_q_gap_pct": "fp_q_gap_dry"})
+
 
 def assemble_master(
     seasons: list[int] | None = None,
@@ -162,6 +167,21 @@ def assemble_master(
     conv = master["event_format"].eq("conventional")
     fp_all = master[["fp1_rain_any", "fp2_rain_any", "fp3_rain_any"]].max(axis=1)
     master["fp_rain_any"] = np.where(conv, fp_all, master["fp1_rain_any"])
+
+    # v12 (auditoría docs/13): una FP mojada mide mal el ritmo (corr del gap con
+    # la quali cae de 0.62 a 0.43) pero la feature entraba con el mismo peso.
+    # Versión "gated": si la sesión de la que salió el gap fue mojada → NaN
+    # (LightGBM enruta el missing hacia la forma, que no está envenenada).
+    for prefix in ("fp_q", "fp_r"):
+        used = master[f"{prefix}_session_used"]
+        wet_used = np.select(
+            [used == 1, used == 2, used == 3],
+            [master["fp1_rain_any"], master["fp2_rain_any"], master["fp3_rain_any"]],
+            default=np.nan,
+        )
+        master[f"{prefix}_gap_dry"] = np.where(
+            pd.Series(wet_used).fillna(0).to_numpy() == 1, np.nan, master[f"{prefix}_gap_pct"]
+        )
 
     # Interacción explícita: habilidad en mojado × señal de lluvia pre-carrera
     rain_signal = master[["rain_prob", "pre_start_rain_frac"]].fillna(0).max(axis=1)

@@ -29,18 +29,19 @@ DEFAULT_PARAMS = {
 # veto de holdout 25-26). Valores exactos del sorteo — redondearlos cambiaría el
 # modelo evaluado. Perfil común: más regularización que el default (dataset ~2k filas).
 
-# CARRERA (delta-vs-parrilla), cfg 14: dev 0.695→0.713, holdout 0.640→0.644.
-# También mejora las 6 métricas probabilísticas del simulador en ambos segmentos.
+# CARRERA (delta-vs-parrilla). Retuneado sobre las features V4 + recencia
+# (scripts/18_retune.py, cfg 3): dev 0.732→0.734, holdout 0.665→0.666.
+# (El tuning original de docs/07 se hizo con las features V2.)
 RACE_PARAMS = {
     **DEFAULT_PARAMS,
-    "n_estimators": 200,
-    "learning_rate": 0.02133541530869749,
+    "n_estimators": 150,
+    "learning_rate": 0.02683674393257636,
     "num_leaves": 23,
     "min_child_samples": 40,
-    "subsample": 0.7021429825836996,
-    "colsample_bytree": 0.768102733469014,
-    "reg_alpha": 0.024513687990780905,
-    "reg_lambda": 0.0015640414586746186,
+    "subsample": 0.6446644927978641,
+    "colsample_bytree": 0.5419765716610285,
+    "reg_alpha": 0.31227755826839254,
+    "reg_lambda": 0.25013449352438466,
 }
 
 # Peso por recencia adoptado (scripts/11_recency.py): halflife de 22 eventos
@@ -49,18 +50,18 @@ RACE_PARAMS = {
 # al evento que se predice, multiplicado con el sample_weight si existe.
 RECENCY_HALFLIFE = 22.0
 
-# QUALI (regresor v1), cfg 16: dev 0.682→0.704, holdout 0.753→0.752 (−0.001,
-# dentro de la tolerancia pre-declarada de −0.005).
+# QUALI (regresor v1). Retuneado sobre las features V5 + recencia
+# (scripts/18_retune.py, cfg 10): dev 0.717→0.722, holdout 0.772→0.772.
 QUALI_PARAMS = {
     **DEFAULT_PARAMS,
-    "n_estimators": 200,
-    "learning_rate": 0.027400812935543934,
-    "num_leaves": 63,
-    "min_child_samples": 40,
-    "subsample": 0.8525055027665168,
-    "colsample_bytree": 0.6474519281494304,
-    "reg_alpha": 0.004409238121848638,
-    "reg_lambda": 0.46854602168086684,
+    "n_estimators": 300,
+    "learning_rate": 0.013299275453644724,
+    "num_leaves": 31,
+    "min_child_samples": 60,
+    "subsample": 0.666779891360939,
+    "colsample_bytree": 0.5199938401408465,
+    "reg_alpha": 2.3680351833334683,
+    "reg_lambda": 0.027133715008258247,
 }
 
 

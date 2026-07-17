@@ -45,6 +45,15 @@ def _wet_flag(df: pd.DataFrame) -> np.ndarray:
     return wet.astype(float)
 
 
+def _wet_regime(df: pd.DataFrame) -> np.ndarray:
+    """Régimen de lluvia para la sigma del ritmo, SOLO con señal pre-carrera
+    (misma definición en fit y en simulate → consistente y sin leakage).
+    Más amplio que _wet_flag: basta amenaza de lluvia en el finde (rain_prob)
+    para que la carrera sea de régimen caótico."""
+    wet = df["rain_prob"].fillna(0).to_numpy() > 0.3 if "rain_prob" in df.columns else np.zeros(len(df), bool)
+    return (wet | (_wet_flag(df) > 0)).astype(bool)
+
+
 class RaceSimulator:
     """Opciones (todas medibles vía Brier/log-loss, off por defecto = v4):
 
@@ -67,6 +76,8 @@ class RaceSimulator:
         circuit_sigma: bool = False,
         t_dof: int | None = None,
         team_dnf_rho: float = 0.0,
+        regime_sigma: bool = False,
+        rank_sigma: bool = False,
     ):
         self.pace_features = pace_features
         self.categorical = categorical
@@ -78,6 +89,8 @@ class RaceSimulator:
             raise ValueError("t_dof debe ser > 2 (varianza finita para poder normalizar)")
         self.t_dof = t_dof
         self.team_dnf_rho = float(team_dnf_rho)
+        self.regime_sigma = regime_sigma
+        self.rank_sigma = rank_sigma
 
     # --- pace helpers ---
     def _grid(self, df: pd.DataFrame) -> np.ndarray:
@@ -129,6 +142,37 @@ class RaceSimulator:
         self.sigma_clean = float(np.std(r_clean)) if len(r_clean) > 30 else float(np.std(resid[finisher]))
         self.sigma_sc = float(np.std(r_sc)) if len(r_sc) > 30 else self.sigma_clean * 1.3
         self.sigma_sc = max(self.sigma_sc, self.sigma_clean)  # el caos nunca reduce dispersión
+
+        # sigma por RÉGIMEN seco/mojado (auditoría docs/13): la sigma global
+        # promedia el caos de lluvia con el orden del seco y aplasta a los
+        # favoritos en la mayoría de carreras (favorito p_win 0.36 vs 55% real).
+        # Partición por señal PRE-carrera (misma que usará simulate).
+        if self.regime_sigma:
+            wet = _wet_regime(train)
+
+            def _std(mask: np.ndarray, fallback: float) -> float:
+                r = resid[mask]
+                return float(np.std(r)) if len(r) > 30 else fallback
+
+            self.sigma_dry_clean = _std(finisher & ~had_sc & ~wet, self.sigma_clean)
+            self.sigma_dry_sc = _std(finisher & had_sc & ~wet, self.sigma_sc)
+            self.sigma_wet_clean = _std(finisher & ~had_sc & wet, self.sigma_clean * 1.2)
+            self.sigma_wet_sc = _std(finisher & had_sc & wet, self.sigma_sc * 1.2)
+            self.sigma_dry_sc = max(self.sigma_dry_sc, self.sigma_dry_clean)
+            self.sigma_wet_sc = max(self.sigma_wet_sc, self.sigma_wet_clean)
+
+        # sigma por RANGO PREVISTO (auditoría docs/13): una sigma única aplasta
+        # al favorito (p_win 0.36 vs 55% real) — el residuo del previsto-P1 es
+        # mucho menor que el del midfield. |resid| ~ a + b·rango_previsto sobre
+        # los residuos OOF, corrección sqrt(2/pi), clip en simulate.
+        self._rank_coef = None
+        if self.rank_sigma:
+            pr = pd.Series(pred).groupby(train["event_idx"].to_numpy()).rank(method="first").to_numpy()
+            m = finisher & np.isfinite(resid) & np.isfinite(pr)
+            if m.sum() > 100:
+                A = np.column_stack([np.ones(m.sum()), pr[m]])
+                coef, *_ = np.linalg.lstsq(A, np.abs(resid[m]), rcond=None)
+                self._rank_coef = coef / np.sqrt(2.0 / np.pi)
 
         # sigma dependiente del circuito: |resid| ~ a + b * circuit_reorder_prior
         # (ajustada sobre residuos OOF de finishers; predicción clipada a [0.5x, 2x]).
@@ -182,6 +226,13 @@ class RaceSimulator:
         is_sc = rng.random(S) < p_sc
 
         sigma_clean, sigma_sc = self.sigma_clean, self.sigma_sc
+        if self.regime_sigma:
+            wet_event = bool(_wet_regime(race).mean() > 0.5)
+            sigma_clean, sigma_sc = (
+                (self.sigma_wet_clean, self.sigma_wet_sc)
+                if wet_event
+                else (self.sigma_dry_clean, self.sigma_dry_sc)
+            )
         if self._sigma_coef is not None and "circuit_reorder_prior" in race.columns:
             rp = float(race["circuit_reorder_prior"].iloc[0]) if np.isfinite(
                 race["circuit_reorder_prior"].iloc[0]
@@ -200,7 +251,15 @@ class RaceSimulator:
             )
         else:
             noise = rng.standard_normal((S, n))
-        merit = pred[None, :] + noise * sigma[:, None]
+        if self._rank_coef is not None:
+            # sigma por piloto según su rango previsto, escalada por SC por sim
+            pr = pd.Series(pred).rank(method="first").to_numpy()
+            s_i = self._rank_coef[0] + self._rank_coef[1] * pr
+            s_i = np.clip(s_i, 0.35 * sigma_clean, 2.0 * sigma_clean)
+            ratio = np.where(is_sc, sigma_sc / sigma_clean, 1.0)
+            merit = pred[None, :] + noise * (s_i[None, :] * ratio[:, None])
+        else:
+            merit = pred[None, :] + noise * sigma[:, None]
 
         if self.team_dnf_rho > 0:
             # cópula normal por equipo: fallos intra-equipo correlacionados

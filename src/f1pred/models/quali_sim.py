@@ -30,11 +30,13 @@ class QualiSimulator:
         n_sims: int = 4000,
         seed: int = 42,
         params: dict | None = None,
+        rank_sigma: bool = False,
     ):
         self.features = features
         self.n_sims = n_sims
         self.seed = seed
         self.params = {**QUALI_PARAMS, **(params or {})}
+        self.rank_sigma = rank_sigma
 
     def fit(self, train: pd.DataFrame) -> "QualiSimulator":
         """Misma convención que RaceSimulator: si train trae 'sample_weight'
@@ -52,8 +54,21 @@ class QualiSimulator:
                 oof[va] = m.predict(X.iloc[va])
         self._model = LGBMRegressor(**self.params)
         self._model.fit(X, y, sample_weight=weight)
-        resid = y - (oof if np.isfinite(oof).all() else self._model.predict(X))
+        pred = oof if np.isfinite(oof).all() else self._model.predict(X)
+        resid = y - pred
         self.sigma_q = float(np.std(resid))
+
+        # sigma por rango previsto (auditoría docs/13): la sigma única es
+        # conservadora con el favorito (P(pole)>0.2 predicha → 0.41 observada).
+        # |resid| ~ a + b·rango_previsto sobre OOF, corrección sqrt(2/pi).
+        self._rank_coef = None
+        if self.rank_sigma:
+            pr = pd.Series(pred).groupby(train["event_idx"].to_numpy()).rank(method="first").to_numpy()
+            m = np.isfinite(resid) & np.isfinite(pr)
+            if m.sum() > 100:
+                A = np.column_stack([np.ones(m.sum()), pr[m]])
+                coef, *_ = np.linalg.lstsq(A, np.abs(resid[m]), rcond=None)
+                self._rank_coef = coef / np.sqrt(2.0 / np.pi)
         return self
 
     def predict(self, df: pd.DataFrame) -> np.ndarray:
@@ -64,7 +79,16 @@ class QualiSimulator:
         n = len(event)
         pred = self.predict(event)
         rng = np.random.RandomState(self.seed + int(event["event_idx"].iloc[0]))
-        merit = pred[None, :] + rng.standard_normal((self.n_sims, n)) * self.sigma_q
+        if self._rank_coef is not None:
+            pr = pd.Series(pred).rank(method="first").to_numpy()
+            s_i = np.clip(
+                self._rank_coef[0] + self._rank_coef[1] * pr,
+                0.35 * self.sigma_q,
+                2.0 * self.sigma_q,
+            )
+            merit = pred[None, :] + rng.standard_normal((self.n_sims, n)) * s_i[None, :]
+        else:
+            merit = pred[None, :] + rng.standard_normal((self.n_sims, n)) * self.sigma_q
         order = np.argsort(merit, axis=1)
         pos = np.empty_like(merit)
         rows = np.arange(self.n_sims)[:, None]

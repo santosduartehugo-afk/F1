@@ -19,7 +19,7 @@ from f1pred.config import SEASONS
 from f1pred.data import loaders
 from f1pred.features.build import (
     CATEGORICAL,
-    QUALI_FEATURES_V5,
+    QUALI_FEATURES_V6,
     RACE_FEATURES_V4,
     assemble_master,
 )
@@ -80,12 +80,32 @@ class WeekendPrediction:
         if len(train) < 200:
             raise ValueError("Muy pocos eventos previos para entrenar quali.")
         train["sample_weight"] = self._recency(train)
-        sim = QualiSimulator(QUALI_FEATURES_V5, n_sims=self.n_sims).fit(train)
+        sim = QualiSimulator(QUALI_FEATURES_V6, n_sims=self.n_sims).fit(train)
         out = self.target[["abbr", "quali_pos"]].copy()
         out["pred_score"] = sim.predict(self.target)
         out["pred_pos"] = out["pred_score"].rank(method="first").astype(int)
         out = out.merge(sim.probabilities(self.target), on="abbr")
+        self._calibrate_quali(out)
         return out.sort_values("pred_pos").reset_index(drop=True)
+
+    def _calibrate_quali(self, out: pd.DataFrame) -> None:
+        """Capa Platt adoptada (docs/13) para pole y 1ª fila, ajustada con el
+        histórico de backtest guardado (solo eventos anteriores al objetivo).
+        Refrescar con scripts/21_calibration.py --regen tras cada GP."""
+        from f1pred.config import PROCESSED_DIR
+        from f1pred.models.calibrate import apply_platt, fit_platt
+
+        path = PROCESSED_DIR / "experiments" / "qsim_probs_official.parquet"
+        if not path.exists():
+            return
+        hist = pd.read_parquet(path)
+        past = hist[
+            (hist["year"] < self.year)
+            | ((hist["year"] == self.year) & (hist["event_idx"] < self.target_idx))
+        ]
+        for key, cutoff in (("pole", 1), ("front_row", 2)):
+            model = fit_platt(past, key)
+            out[f"p_{key}"] = apply_platt(model, out[f"p_{key}"].to_numpy(), cutoff)
 
     def race(self) -> pd.DataFrame:
         if self.target["grid_pos"].isna().all():

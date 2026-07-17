@@ -138,6 +138,13 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v12 → **[docs/13_v12_auditoria_calibracion.md](docs/13_v12_auditoria_calibracion.md)**:
+      auditoría probabilística multi-agente + **retune ADOPTADO** (ambos
+      modelos; quali ρ=0.746 récord) + **gating de FP mojada en quali**
+      (`QUALI_FEATURES_V6`) + **primera capa de calibración** (Platt rolling
+      en pole/1ª fila, cableada en el predictor). σ por régimen y por rango:
+      medidas y descartadas. En victoria de carrera hay −9.7% de log-loss en
+      holdout esperando a que la regla lo permita (calibrador frío en dev).
 - [x] Tanda v11 → **[docs/12_v11_similitud_circuitos.md](docs/12_v11_similitud_circuitos.md)**:
       similitud entre circuitos (perfil data-driven + kernel + recencia,
       `similarity.py`) — implementada, verificada sin fugas y **no adoptada**:
