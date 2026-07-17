@@ -14,6 +14,7 @@ import pandas as pd
 from f1pred.config import PROCESSED_DIR
 from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V6, RACE_FEATURES_V4
 from f1pred.models.baseline import (
+    ENSEMBLE_SEEDS,
     QUALI_PARAMS,
     RACE_PARAMS,
     RECENCY_HALFLIFE,
@@ -43,6 +44,7 @@ def main() -> int:
             model_type=model_type,
             params=params,
             recency_halflife=RECENCY_HALFLIFE,
+            seeds=ENSEMBLE_SEEDS,
         )
         bt.to_csv(PROCESSED_DIR / f"backtest_{name.lower()}.csv", index=False)
         print(f"\n=== {name} ===")

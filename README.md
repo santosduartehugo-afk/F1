@@ -138,6 +138,12 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v13 → **[docs/14_v13_blend_ensemble.md](docs/14_v13_blend_ensemble.md)**:
+      **blend de podio ADOPTADO** (60% sim + 40% logístico de parrilla) y
+      **ensemble de 5 semillas ADOPTADO en todo el flujo** (ranking,
+      simuladores, predictor): 52.6% de poles acertadas, mejora todas las
+      métricas de holdout de ambos simuladores. Descartes medidos: Platt del
+      hazard de DNF y σ de quali en mojado.
 - [x] Tanda v12 → **[docs/13_v12_auditoria_calibracion.md](docs/13_v12_auditoria_calibracion.md)**:
       auditoría probabilística multi-agente + **retune ADOPTADO** (ambos
       modelos; quali ρ=0.746 récord) + **gating de FP mojada en quali**

@@ -78,6 +78,8 @@ class RaceSimulator:
         team_dnf_rho: float = 0.0,
         regime_sigma: bool = False,
         rank_sigma: bool = False,
+        dnf_platt: bool = False,
+        seeds: list[int] | None = None,
     ):
         self.pace_features = pace_features
         self.categorical = categorical
@@ -91,14 +93,18 @@ class RaceSimulator:
         self.team_dnf_rho = float(team_dnf_rho)
         self.regime_sigma = regime_sigma
         self.rank_sigma = rank_sigma
+        self.dnf_platt = dnf_platt
+        self.seeds = seeds or [self.params.get("random_state", 42)]
 
     # --- pace helpers ---
     def _grid(self, df: pd.DataFrame) -> np.ndarray:
         return df["grid_pos"].fillna(20).to_numpy()
 
     def _pace_pred(self, df: pd.DataFrame) -> np.ndarray:
-        """Posición esperada (central) del modelo delta-vs-parrilla."""
-        return self._grid(df) + self._pace.predict(df[self.pace_features])
+        """Posición esperada (central) del modelo delta-vs-parrilla
+        (media del ensemble de semillas si hay más de una)."""
+        delta = np.mean([m.predict(df[self.pace_features]) for m in self._pace_models], axis=0)
+        return self._grid(df) + delta
 
     def _dnf_matrix(self, df: pd.DataFrame) -> np.ndarray:
         X = df[DNF_BASE_FEATURES].to_numpy(dtype=float)
@@ -124,13 +130,20 @@ class RaceSimulator:
         oof = np.full(len(train), np.nan)
         if n_splits >= 2:
             for tr, va in GroupKFold(n_splits=n_splits).split(Xp, y_delta, groups):
-                m = LGBMRegressor(**self.params)
                 w = weight.iloc[tr] if weight is not None else None
-                m.fit(Xp.iloc[tr], y_delta[tr], sample_weight=w)
-                oof[va] = grid[va] + m.predict(Xp.iloc[va])
+                fold_preds = []
+                for s in self.seeds:
+                    m = LGBMRegressor(**{**self.params, "random_state": s})
+                    m.fit(Xp.iloc[tr], y_delta[tr], sample_weight=w)
+                    fold_preds.append(m.predict(Xp.iloc[va]))
+                oof[va] = grid[va] + np.mean(fold_preds, axis=0)
 
-        self._pace = LGBMRegressor(**self.params)
-        self._pace.fit(Xp, y_delta, sample_weight=weight)
+        self._pace_models = [
+            LGBMRegressor(**{**self.params, "random_state": s}).fit(
+                Xp, y_delta, sample_weight=weight
+            )
+            for s in self.seeds
+        ]
 
         # 2. sigma del ritmo desde residuos OOF de los que TERMINAN, partido por SC
         pred = oof if np.isfinite(oof).all() else self._pace_pred(train)
@@ -197,9 +210,24 @@ class RaceSimulator:
         )
         y = sub["is_dnf"].to_numpy().astype(int)
         self._dnf_base = float(y.mean())
+        self._dnf_cal = None
         if y.sum() >= 15 and y.mean() < 1.0:
+            X_dnf = self._dnf_matrix(sub)
             self._dnf = LogisticRegression(max_iter=1000, class_weight=None)
-            self._dnf.fit(self._dnf_matrix(sub), y)
+            self._dnf.fit(X_dnf, y)
+            # recalibración del hazard (auditoría docs/13: sobrepredice ~30% en
+            # circuitos SC-prior alto y no discrimina en los quintiles bajos):
+            # Platt sobre las probabilidades OUT-OF-FOLD del propio logístico.
+            if self.dnf_platt:
+                from sklearn.model_selection import cross_val_predict
+
+                oof = cross_val_predict(
+                    LogisticRegression(max_iter=1000), X_dnf, y, cv=5, method="predict_proba"
+                )[:, 1]
+                z = np.clip(oof, 1e-4, 1 - 1e-4)
+                z = np.log(z / (1 - z)).reshape(-1, 1)
+                self._dnf_cal = LogisticRegression(max_iter=1000)
+                self._dnf_cal.fit(z, y)
         else:
             self._dnf = None
 
@@ -211,6 +239,10 @@ class RaceSimulator:
         if self._dnf is None:
             return np.full(len(df), np.clip(self._dnf_base, *P_DNF_CLIP))
         p = self._dnf.predict_proba(self._dnf_matrix(df))[:, 1]
+        if self._dnf_cal is not None:
+            z = np.clip(p, 1e-4, 1 - 1e-4)
+            z = np.log(z / (1 - z)).reshape(-1, 1)
+            p = self._dnf_cal.predict_proba(z)[:, 1]
         return np.clip(p, *P_DNF_CLIP)
 
     def simulate(self, race: pd.DataFrame) -> np.ndarray:

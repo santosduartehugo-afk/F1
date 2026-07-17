@@ -20,6 +20,12 @@ from sklearn.linear_model import LogisticRegression
 
 EPS = 1e-4
 
+# Blend adoptado (scripts/22, docs/14): en PODIO, 60% simulador + 40% logístico
+# de solo-parrilla mejora dev y holdout (el sim pierde contra la parrilla en
+# carreras caóticas; el blend se queda lo mejor de ambos). En victoria y
+# puntos el simulador solo es mejor — no se blendea.
+PODIUM_BLEND_ALPHA = 0.60
+
 
 def _logit(p: np.ndarray) -> np.ndarray:
     p = np.clip(p, EPS, 1 - EPS)

@@ -31,12 +31,16 @@ class QualiSimulator:
         seed: int = 42,
         params: dict | None = None,
         rank_sigma: bool = False,
+        wet_sigma: bool = False,
+        seeds: list[int] | None = None,
     ):
         self.features = features
         self.n_sims = n_sims
         self.seed = seed
         self.params = {**QUALI_PARAMS, **(params or {})}
         self.rank_sigma = rank_sigma
+        self.wet_sigma = wet_sigma
+        self.seeds = seeds or [self.params.get("random_state", 42)]
 
     def fit(self, train: pd.DataFrame) -> "QualiSimulator":
         """Misma convención que RaceSimulator: si train trae 'sample_weight'
@@ -48,15 +52,30 @@ class QualiSimulator:
         oof = np.full(len(train), np.nan)
         if n_splits >= 2:
             for tr, va in GroupKFold(n_splits=n_splits).split(X, y, groups):
-                m = LGBMRegressor(**self.params)
                 w = weight.iloc[tr] if weight is not None else None
-                m.fit(X.iloc[tr], y[tr], sample_weight=w)
-                oof[va] = m.predict(X.iloc[va])
-        self._model = LGBMRegressor(**self.params)
-        self._model.fit(X, y, sample_weight=weight)
-        pred = oof if np.isfinite(oof).all() else self._model.predict(X)
+                fold_preds = []
+                for s in self.seeds:
+                    m = LGBMRegressor(**{**self.params, "random_state": s})
+                    m.fit(X.iloc[tr], y[tr], sample_weight=w)
+                    fold_preds.append(m.predict(X.iloc[va]))
+                oof[va] = np.mean(fold_preds, axis=0)
+        self._models = [
+            LGBMRegressor(**{**self.params, "random_state": s}).fit(X, y, sample_weight=weight)
+            for s in self.seeds
+        ]
+        pred = oof if np.isfinite(oof).all() else self.predict(train)
         resid = y - pred
         self.sigma_q = float(np.std(resid))
+
+        # sigma condicionada a lluvia vista en los libres (señal PRE-quali,
+        # legal en vivo; auditoría docs/13: la quali mojada necesita más
+        # entropía en el midfield). Partición consistente fit/simulate.
+        self._sigma_dry = self._sigma_wet = None
+        if self.wet_sigma and "fp_rain_any" in train.columns:
+            wet = train["fp_rain_any"].fillna(0).to_numpy() > 0
+            if wet.sum() > 30 and (~wet).sum() > 30:
+                self._sigma_dry = float(np.std(resid[~wet]))
+                self._sigma_wet = float(np.std(resid[wet]))
 
         # sigma por rango previsto (auditoría docs/13): la sigma única es
         # conservadora con el favorito (P(pole)>0.2 predicha → 0.41 observada).
@@ -72,13 +91,17 @@ class QualiSimulator:
         return self
 
     def predict(self, df: pd.DataFrame) -> np.ndarray:
-        return self._model.predict(df[self.features])
+        return np.mean([m.predict(df[self.features]) for m in self._models], axis=0)
 
     def simulate(self, event: pd.DataFrame) -> np.ndarray:
         """Matriz [n_sims, n_pilotos] de posiciones de quali simuladas."""
         n = len(event)
         pred = self.predict(event)
         rng = np.random.RandomState(self.seed + int(event["event_idx"].iloc[0]))
+        sigma_q = self.sigma_q
+        if self._sigma_wet is not None and "fp_rain_any" in event.columns:
+            wet_ev = float(pd.Series(event["fp_rain_any"]).fillna(0).iloc[0]) > 0
+            sigma_q = self._sigma_wet if wet_ev else self._sigma_dry
         if self._rank_coef is not None:
             pr = pd.Series(pred).rank(method="first").to_numpy()
             s_i = np.clip(
@@ -88,7 +111,7 @@ class QualiSimulator:
             )
             merit = pred[None, :] + rng.standard_normal((self.n_sims, n)) * s_i[None, :]
         else:
-            merit = pred[None, :] + rng.standard_normal((self.n_sims, n)) * self.sigma_q
+            merit = pred[None, :] + rng.standard_normal((self.n_sims, n)) * sigma_q
         order = np.argsort(merit, axis=1)
         pos = np.empty_like(merit)
         rows = np.arange(self.n_sims)[:, None]

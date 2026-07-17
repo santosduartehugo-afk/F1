@@ -33,7 +33,7 @@ import pandas as pd
 
 from f1pred.config import PROCESSED_DIR, RAW_DIR
 from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V6, RACE_FEATURES_V4
-from f1pred.models.baseline import RECENCY_HALFLIFE
+from f1pred.models.baseline import ENSEMBLE_SEEDS, RECENCY_HALFLIFE
 from f1pred.models.quali_sim import QualiSimulator
 from f1pred.models.simulator import RaceSimulator
 
@@ -230,7 +230,7 @@ def main() -> int:
     qtrain = master[master["quali_pos"].notna()].copy()
     qtrain["target"] = qtrain["quali_pos"]
     qtrain["sample_weight"] = 0.5 ** ((ref_idx - qtrain["event_idx"]) / RECENCY_HALFLIFE)
-    qsim = QualiSimulator(QUALI_FEATURES_V6, n_sims=S).fit(qtrain)
+    qsim = QualiSimulator(QUALI_FEATURES_V6, n_sims=S, seeds=ENSEMBLE_SEEDS).fit(qtrain)
 
     rtrain = master[master["race_pos"].notna()].copy()
     rtrain["target"] = rtrain["race_pos"]
@@ -238,7 +238,7 @@ def main() -> int:
         rtrain["green_frac"].clip(lower=0.3).fillna(1.0)
         * 0.5 ** ((ref_idx - rtrain["event_idx"]) / RECENCY_HALFLIFE)
     )
-    rsim = RaceSimulator(RACE_FEATURES_V4, CATEGORICAL, n_sims=S).fit(rtrain)
+    rsim = RaceSimulator(RACE_FEATURES_V4, CATEGORICAL, n_sims=S, seeds=ENSEMBLE_SEEDS).fit(rtrain)
 
     n = len(base)
     race_lut = points_lookup(RACE_POINTS, n)

@@ -23,7 +23,7 @@ from f1pred.features.build import (
     RACE_FEATURES_V4,
     assemble_master,
 )
-from f1pred.models.baseline import RECENCY_HALFLIFE
+from f1pred.models.baseline import ENSEMBLE_SEEDS, RECENCY_HALFLIFE
 from f1pred.models.quali_sim import QualiSimulator
 from f1pred.models.simulator import RaceSimulator
 
@@ -80,7 +80,7 @@ class WeekendPrediction:
         if len(train) < 200:
             raise ValueError("Muy pocos eventos previos para entrenar quali.")
         train["sample_weight"] = self._recency(train)
-        sim = QualiSimulator(QUALI_FEATURES_V6, n_sims=self.n_sims).fit(train)
+        sim = QualiSimulator(QUALI_FEATURES_V6, n_sims=self.n_sims, seeds=ENSEMBLE_SEEDS).fit(train)
         out = self.target[["abbr", "quali_pos"]].copy()
         out["pred_score"] = sim.predict(self.target)
         out["pred_pos"] = out["pred_score"].rank(method="first").astype(int)
@@ -118,5 +118,15 @@ class WeekendPrediction:
         )
         tgt = self.target.copy()
         tgt["target"] = tgt["race_pos"]  # NaN si la carrera no se ha corrido
-        sim = RaceSimulator(RACE_FEATURES_V4, CATEGORICAL, n_sims=self.n_sims).fit(train)
-        return sim.probabilities(tgt).sort_values("e_pos").reset_index(drop=True)
+        sim = RaceSimulator(RACE_FEATURES_V4, CATEGORICAL, n_sims=self.n_sims, seeds=ENSEMBLE_SEEDS).fit(train)
+        out = sim.probabilities(tgt)
+        # blend de podio adoptado (docs/14): 60% sim + 40% baseline de parrilla
+        from f1pred.models.calibrate import PODIUM_BLEND_ALPHA
+        from f1pred.models.sim_backtest import _grid_baseline
+
+        base = _grid_baseline(train, tgt, cutoff=3)
+        out["p_podium"] = (
+            PODIUM_BLEND_ALPHA * out["p_podium"].to_numpy()
+            + (1 - PODIUM_BLEND_ALPHA) * base
+        )
+        return out.sort_values("e_pos").reset_index(drop=True)

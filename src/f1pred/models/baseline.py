@@ -50,6 +50,11 @@ RACE_PARAMS = {
 # al evento que se predice, multiplicado con el sample_weight si existe.
 RECENCY_HALFLIFE = 22.0
 
+# Ensemble de semillas adoptado (scripts/23, docs/14): promediar K modelos
+# idénticos salvo random_state reduce la varianza del estimador. Mejora dev en
+# ambos modelos sin ceder holdout.
+ENSEMBLE_SEEDS = [42, 7, 101, 202, 303]
+
 # QUALI (regresor v1). Retuneado sobre las features V5 + recencia
 # (scripts/18_retune.py, cfg 10): dev 0.717→0.722, holdout 0.772→0.772.
 QUALI_PARAMS = {
@@ -120,6 +125,7 @@ def walk_forward(
     model_type: str = "regressor",
     train_target_col: str | None = None,
     recency_halflife: float | None = None,
+    seeds: list[int] | None = None,
 ) -> pd.DataFrame:
     """Backtest walk-forward. Devuelve métricas por evento de test.
 
@@ -154,9 +160,19 @@ def walk_forward(
             fit_train["target"] = fit_train[train_target_col]
             # el peso se filtra igual que las filas para mantener alineación
             w = weight.loc[fit_train.index] if weight is not None else None
-            pred = _fit_predict(fit_train, test, features, params, model_type, w)
         else:
-            pred = _fit_predict(train, test, features, params, model_type, weight)
+            fit_train, w = train, weight
+        if seeds:
+            # ensemble de semillas adoptado (docs/14): media de K modelos
+            pred = np.mean(
+                [
+                    _fit_predict(fit_train, test, features, {**params, "random_state": s}, model_type, w)
+                    for s in seeds
+                ],
+                axis=0,
+            )
+        else:
+            pred = _fit_predict(fit_train, test, features, params, model_type, w)
 
         actual = test["target"].to_numpy()
         pred_rank = pd.Series(pred).rank(method="first").to_numpy()
