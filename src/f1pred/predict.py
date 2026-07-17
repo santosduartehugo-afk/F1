@@ -129,4 +129,30 @@ class WeekendPrediction:
             PODIUM_BLEND_ALPHA * out["p_podium"].to_numpy()
             + (1 - PODIUM_BLEND_ALPHA) * base
         )
+        self._calibrate_race(out)
         return out.sort_values("e_pos").reset_index(drop=True)
+
+    def _calibrate_race(self, out: pd.DataFrame) -> None:
+        """Capa Platt de carrera adoptada (docs/15): victoria sobre la prob
+        cruda del sim; podio sobre la prob YA blendeada (misma composición que
+        se midió: blend → Platt). Puntos queda sin capa (vetado por holdout).
+        Historia: sim_probs_official.parquet, solo eventos pasados."""
+        from f1pred.config import PROCESSED_DIR
+        from f1pred.models.calibrate import apply_platt, fit_platt_xy
+
+        path = PROCESSED_DIR / "experiments" / "sim_probs_official.parquet"
+        if not path.exists():
+            return
+        hist = pd.read_parquet(path)
+        past = hist[
+            (hist["year"] < self.year)
+            | ((hist["year"] == self.year) & (hist["event_idx"] < self.target_idx))
+        ]
+        m_win = fit_platt_xy(past["p_win"].to_numpy(), past["y_win"].to_numpy())
+        out["p_win"] = apply_platt(m_win, out["p_win"].to_numpy(), cutoff=1)
+        p_hist = (
+            PODIUM_BLEND_ALPHA * past["p_podium"].to_numpy()
+            + (1 - PODIUM_BLEND_ALPHA) * past["base_podium"].to_numpy()
+        )
+        m_pod = fit_platt_xy(p_hist, past["y_podium"].to_numpy())
+        out["p_podium"] = apply_platt(m_pod, out["p_podium"].to_numpy(), cutoff=3)

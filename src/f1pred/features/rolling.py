@@ -82,7 +82,16 @@ def _pace_by_event(
     """
     cols = ["year", "round", "driver_number", out_col]
     if laps.empty:
-        return pd.DataFrame(columns=cols)
+        # dtypes explícitos: un frame vacío con dtype object se propaga por el
+        # merge y revienta LightGBM (visto al construir 2018-2021 sin sprints)
+        return pd.DataFrame(
+            {
+                "year": pd.Series(dtype=int),
+                "round": pd.Series(dtype=int),
+                "driver_number": pd.Series(dtype=str),
+                out_col: pd.Series(dtype=float),
+            }
+        )
     lap_s = laps["LapTime"].dt.total_seconds()
     clean = (
         laps["IsAccurate"].fillna(False).astype(bool).to_numpy()

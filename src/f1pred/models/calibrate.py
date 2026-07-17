@@ -32,14 +32,18 @@ def _logit(p: np.ndarray) -> np.ndarray:
     return np.log(p / (1 - p))
 
 
-def fit_platt(probs: pd.DataFrame, key: str) -> LogisticRegression | None:
-    """Ajusta la capa Platt de un objetivo sobre un histórico de (p, y)."""
-    p, y = probs[f"p_{key}"].to_numpy(), probs[f"y_{key}"].to_numpy()
+def fit_platt_xy(p: np.ndarray, y: np.ndarray) -> LogisticRegression | None:
+    """Ajusta la capa Platt sobre arrays (p, y) de un histórico."""
     if len(np.unique(y)) < 2 or len(y) < 300:
         return None
     m = LogisticRegression(max_iter=1000)
     m.fit(_logit(p).reshape(-1, 1), y)
     return m
+
+
+def fit_platt(probs: pd.DataFrame, key: str) -> LogisticRegression | None:
+    """Ajusta la capa Platt de un objetivo sobre un histórico de (p, y)."""
+    return fit_platt_xy(probs[f"p_{key}"].to_numpy(), probs[f"y_{key}"].to_numpy())
 
 
 def apply_platt(model: LogisticRegression | None, p: np.ndarray, cutoff: int) -> np.ndarray:

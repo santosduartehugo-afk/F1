@@ -138,6 +138,12 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v14 → **[docs/15_v14_calibracion_carrera.md](docs/15_v14_calibracion_carrera.md)**:
+      **calibración de carrera ADOPTADA** — Platt en victoria (**−10.7% de
+      log-loss en holdout**) y blend→Platt en podio; puntos vetado. La idea del
+      warm-up con 2018-2021 quedó falsada con datos (el sim viejo ya estaba
+      calibrado: la infraconfianza es un fenómeno de la era 2022+); el arreglo
+      real fue el arranque corto del calibrador (10 eventos).
 - [x] Tanda v13 → **[docs/14_v13_blend_ensemble.md](docs/14_v13_blend_ensemble.md)**:
       **blend de podio ADOPTADO** (60% sim + 40% logístico de parrilla) y
       **ensemble de 5 semillas ADOPTADO en todo el flujo** (ranking,
