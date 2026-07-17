@@ -138,6 +138,14 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v9 → **[docs/10_v9_priors_relativos.md](docs/10_v9_priors_relativos.md)**:
+      **priors de circuito RELATIVOS a la forma contemporánea ADOPTADOS** — la
+      mayor mejora del proyecto (carrera holdout +0.023; simulador ll holdout
+      0.274→0.265). Backtest oficial: **quali ρ=0.740, carrera ρ=0.705**, ambos
+      récord. Nace de una observación del usuario (el caso Antonelli: un P18 de
+      rookie no describe al líder de 2026) hecha visible por el benchmark de
+      mercado. Listas oficiales `QUALI_FEATURES_V4`/`RACE_FEATURES_V4` + fix de
+      staleness en las filas futuras del campeonato.
 - [x] Tanda v8 → **[docs/09_v8_priors_era.md](docs/09_v8_priors_era.md)**:
       **priors de circuito con conciencia de era ADOPTADOS** (clave de sede
       corregida para los renombres 2026 + decaimiento por edición + ritmo del

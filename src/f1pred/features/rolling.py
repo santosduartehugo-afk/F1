@@ -291,7 +291,31 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
     master["hist_team_race_pace_d1"] = _lagged_ewm_hl(
         master, ["team_id", "circuit_key"], "_team_pace_ev", 1.0
     )
-    master = master.drop(columns=["_team_pace_ev"])
+
+    # v9: priors de circuito RELATIVOS a la forma contemporánea. La posición
+    # absoluta de una edición vieja mezcla "cómo se le da la sede" con "qué
+    # nivel tenía entonces" (un rookie P18 en Spa no dice nada de su Spa con
+    # nivel de ganador). Se guarda la DESVIACIÓN vs la propia forma en aquel
+    # momento (ya retardada → sin leakage) y se decae por edición como v8.
+    master["_q_dev"] = master["quali_pos"] - master["form_quali_pos"]
+    master["_r_dev"] = master["race_pos"] - master["form_race_pos"]
+    master["_team_pos_ev"] = master.groupby(["event_idx", "team_id"], sort=False)[
+        "race_pos"
+    ].transform("mean")
+    master["_t_dev"] = master["_team_pos_ev"] - master["form_team_race_pos"]
+    master["hist_driver_quali_delta_d1"] = _lagged_ewm_hl(
+        master, ["driver_id", "circuit_key"], "_q_dev", 1.0
+    )
+    master["hist_driver_race_delta_d2"] = _lagged_ewm_hl(
+        master, ["driver_id", "circuit_key"], "_r_dev", 2.0
+    )
+    master["hist_team_race_delta_d1"] = _lagged_ewm_hl(
+        master, ["team_id", "circuit_key"], "_t_dev", 1.0
+    )
+    master["hist_team_race_delta_d2"] = _lagged_ewm_hl(
+        master, ["team_id", "circuit_key"], "_t_dev", 2.0
+    )
+    master = master.drop(columns=["_team_pace_ev", "_q_dev", "_r_dev", "_team_pos_ev", "_t_dev"])
 
     # --- Priors de circuito: caos (SC) y reordenación en pista ---
     # green_frac llega del contexto (build lo mergea antes); es outcome del

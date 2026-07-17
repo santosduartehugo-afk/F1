@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 
 from f1pred.config import PROCESSED_DIR, RAW_DIR
-from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V3, RACE_FEATURES_V3
+from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V4, RACE_FEATURES_V4
 from f1pred.models.baseline import RECENCY_HALFLIFE
 from f1pred.models.quali_sim import QualiSimulator
 from f1pred.models.simulator import RaceSimulator
@@ -54,16 +54,44 @@ SESSION_NAN = [
     "q_track_temp", "q_rain_any", "fcst_rain_prob", "fcst_precip_mm",
     "fcst_temp", "wet_x_fcst", "wet_x_rain",
 ]
-CIRCUIT_DRIVER = [
-    "hist_driver_race_pos", "hist_driver_quali_pos",
-    "hist_driver_race_pos_d1", "hist_driver_quali_pos_d1",
-    "hist_driver_race_pos_d2", "hist_driver_quali_pos_d2",
-]
-CIRCUIT_TEAM = [
-    "hist_team_race_pos", "hist_team_race_pos_d1", "hist_team_race_pos_d2",
-    "hist_team_race_pace_d1",
-]
+# Priors de circuito de las filas futuras: se RECALCULAN "a día de hoy"
+# (incluyendo la última edición) con la misma matemática del pipeline. Copiar
+# la columna de la última edición era stale-by-one: por el shift anti-leakage,
+# esa columna excluye justamente esa edición (Antonelli en Spa salía sin su
+# P18 de 2025 y Mercedes con ritmo de <=2024).
+# Especificación: col → (fuente, nivel driver/team, halflife en pasos o None=plana)
+CIRCUIT_DRIVER = {
+    "hist_driver_race_pos": ("race_pos", None),
+    "hist_driver_quali_pos": ("quali_pos", None),
+    "hist_driver_race_pos_d1": ("race_pos", 1.0),
+    "hist_driver_quali_pos_d1": ("quali_pos", 1.0),
+    "hist_driver_race_pos_d2": ("race_pos", 2.0),
+    "hist_driver_quali_pos_d2": ("quali_pos", 2.0),
+    "hist_driver_quali_delta_d1": ("_q_dev", 1.0),
+    "hist_driver_race_delta_d2": ("_r_dev", 2.0),
+}
+CIRCUIT_TEAM = {
+    "hist_team_race_pos": ("race_pos", None),
+    "hist_team_race_pos_d1": ("race_pos", 1.0),
+    "hist_team_race_pos_d2": ("race_pos", 2.0),
+    "hist_team_race_pace_d1": ("_team_pace_ev", 1.0),
+    "hist_team_race_delta_d1": ("_t_dev", 1.0),
+    "hist_team_race_delta_d2": ("_t_dev", 2.0),
+}
 CIRCUIT_EVENT = ["circuit_sc_prior", "circuit_reorder_prior", "circuit_sc_rate"]
+
+
+def _ewm_mean(vals: np.ndarray, halflife: float | None) -> float:
+    """Media (plana o EWM por pasos, mismo esquema que rolling._lagged_ewm_hl)
+    de una serie ordenada vieja→nueva, ignorando NaN."""
+    vals = np.asarray(vals, dtype=float)
+    m = np.isfinite(vals)
+    if not m.any():
+        return np.nan
+    if halflife is None:
+        return float(vals[m].mean())
+    w = 0.5 ** (np.arange(len(vals))[::-1] / halflife)
+    return float((vals[m] * w[m]).sum() / w[m].sum())
 # clave de sede de las carreras futuras (mismos aliases que rolling._circuit_key;
 # incluye el nombre post-EVENT_ALIASES porque el lookup ocurre tras aplicarlos)
 FUTURE_CIRCUIT_KEY = {
@@ -129,22 +157,42 @@ def build_future_rows(
             rows[c] = np.nan
     rows["penalty_grid_delta"] = 0.0
 
-    # historial del circuito: de la edición más reciente de la misma SEDE
+    # historial del circuito: TODAS las ediciones pasadas de la misma sede
     # (circuit_key absorbe los renombres 2026; Madrid no tiene pasado → NaN)
     ckey = FUTURE_CIRCUIT_KEY.get(event, event)
-    past = master[(master["circuit_key"] == ckey) & (master["year"] < YEAR)]
+    past = master[(master["circuit_key"] == ckey) & (master["event_idx"] < rows["event_idx"].iloc[0])]
     if past.empty:
-        for c in CIRCUIT_DRIVER + CIRCUIT_TEAM + CIRCUIT_EVENT:
+        for c in list(CIRCUIT_DRIVER) + list(CIRCUIT_TEAM) + CIRCUIT_EVENT:
             rows[c] = np.nan
         return rows
-    ed = past[past["event_idx"] == past["event_idx"].max()]
-    for c in CIRCUIT_DRIVER:
-        rows[c] = rows["driver_id"].map(ed.drop_duplicates("driver_id").set_index("driver_id")[c])
-    for c in CIRCUIT_TEAM:
-        rows[c] = rows["team_id"].map(ed.drop_duplicates("team_id").set_index("team_id")[c])
-    for c in CIRCUIT_EVENT:
-        vals = ed[c].dropna()
-        rows[c] = float(vals.iloc[0]) if len(vals) else np.nan
+    past = past.sort_values("event_idx").copy()
+    # fuentes derivadas (mismas fórmulas que rolling.py)
+    past["_q_dev"] = past["quali_pos"] - past["form_quali_pos"]
+    past["_r_dev"] = past["race_pos"] - past["form_race_pos"]
+    grp = past.groupby(["event_idx", "team_id"], observed=True)
+    past["_team_pace_ev"] = grp["race_pace_delta"].transform("mean")
+    past["_team_pos_ev"] = grp["race_pos"].transform("mean")
+    past["_t_dev"] = past["_team_pos_ev"] - past["form_team_race_pos"]
+
+    for col, (src, hl) in CIRCUIT_DRIVER.items():
+        prior = past.groupby("driver_id", observed=True)[src].apply(
+            lambda s: _ewm_mean(s.to_numpy(), hl)
+        )
+        rows[col] = rows["driver_id"].map(prior)
+    for col, (src, hl) in CIRCUIT_TEAM.items():
+        prior = past.groupby("team_id", observed=True)[src].apply(
+            lambda s: _ewm_mean(s.to_numpy(), hl)
+        )
+        rows[col] = rows["team_id"].map(prior)
+    # priors de trazado (expanding sobre ediciones): media de los valores por edición
+    ev = past.groupby("event_idx").agg(
+        g=("green_frac", "first"),
+        sc=("had_sc", "first"),
+        rr=("grid_gain", lambda s: s.abs().mean()),
+    )
+    rows["circuit_sc_prior"] = float(ev["g"].mean()) if ev["g"].notna().any() else np.nan
+    rows["circuit_sc_rate"] = float(ev["sc"].mean()) if ev["sc"].notna().any() else np.nan
+    rows["circuit_reorder_prior"] = float(ev["rr"].mean()) if ev["rr"].notna().any() else np.nan
     return rows
 
 
@@ -182,7 +230,7 @@ def main() -> int:
     qtrain = master[master["quali_pos"].notna()].copy()
     qtrain["target"] = qtrain["quali_pos"]
     qtrain["sample_weight"] = 0.5 ** ((ref_idx - qtrain["event_idx"]) / RECENCY_HALFLIFE)
-    qsim = QualiSimulator(QUALI_FEATURES_V3, n_sims=S).fit(qtrain)
+    qsim = QualiSimulator(QUALI_FEATURES_V4, n_sims=S).fit(qtrain)
 
     rtrain = master[master["race_pos"].notna()].copy()
     rtrain["target"] = rtrain["race_pos"]
@@ -190,7 +238,7 @@ def main() -> int:
         rtrain["green_frac"].clip(lower=0.3).fillna(1.0)
         * 0.5 ** ((ref_idx - rtrain["event_idx"]) / RECENCY_HALFLIFE)
     )
-    rsim = RaceSimulator(RACE_FEATURES_V3, CATEGORICAL, n_sims=S).fit(rtrain)
+    rsim = RaceSimulator(RACE_FEATURES_V4, CATEGORICAL, n_sims=S).fit(rtrain)
 
     n = len(base)
     race_lut = points_lookup(RACE_POINTS, n)

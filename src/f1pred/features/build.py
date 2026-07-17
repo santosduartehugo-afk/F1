@@ -108,6 +108,22 @@ QUALI_FEATURES_V3 = _swap(
      "hist_team_race_pos": "hist_team_race_pos_d1"},
 ) + ["hist_team_race_pace_d1"]
 
+# --- v9 (docs/10): priors de circuito RELATIVOS a la forma contemporánea ---
+# El prior absoluto confunde "cómo se le da la sede" con "qué nivel tenía
+# entonces" (caso Antonelli: P18 en Spa 2025 de rookie no describe a su versión
+# 2026). La desviación vs la propia forma de aquel momento sí viaja entre
+# temporadas. Mayor mejora del proyecto: carrera holdout +0.023 (scripts/15).
+RACE_FEATURES_V4 = _swap(
+    RACE_FEATURES_V3,
+    {"hist_driver_race_pos_d2": "hist_driver_race_delta_d2",
+     "hist_team_race_pos_d2": "hist_team_race_delta_d2"},
+)
+QUALI_FEATURES_V4 = _swap(
+    QUALI_FEATURES_V3,
+    {"hist_driver_quali_pos_d1": "hist_driver_quali_delta_d1",
+     "hist_team_race_pos_d1": "hist_team_race_delta_d1"},
+)
+
 
 def assemble_master(
     seasons: list[int] | None = None,

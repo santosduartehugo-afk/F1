@@ -19,8 +19,8 @@ from f1pred.config import SEASONS
 from f1pred.data import loaders
 from f1pred.features.build import (
     CATEGORICAL,
-    QUALI_FEATURES_V3,
-    RACE_FEATURES_V3,
+    QUALI_FEATURES_V4,
+    RACE_FEATURES_V4,
     assemble_master,
 )
 from f1pred.models.baseline import RECENCY_HALFLIFE
@@ -80,7 +80,7 @@ class WeekendPrediction:
         if len(train) < 200:
             raise ValueError("Muy pocos eventos previos para entrenar quali.")
         train["sample_weight"] = self._recency(train)
-        sim = QualiSimulator(QUALI_FEATURES_V3, n_sims=self.n_sims).fit(train)
+        sim = QualiSimulator(QUALI_FEATURES_V4, n_sims=self.n_sims).fit(train)
         out = self.target[["abbr", "quali_pos"]].copy()
         out["pred_score"] = sim.predict(self.target)
         out["pred_pos"] = out["pred_score"].rank(method="first").astype(int)
@@ -98,5 +98,5 @@ class WeekendPrediction:
         )
         tgt = self.target.copy()
         tgt["target"] = tgt["race_pos"]  # NaN si la carrera no se ha corrido
-        sim = RaceSimulator(RACE_FEATURES_V3, CATEGORICAL, n_sims=self.n_sims).fit(train)
+        sim = RaceSimulator(RACE_FEATURES_V4, CATEGORICAL, n_sims=self.n_sims).fit(train)
         return sim.probabilities(tgt).sort_values("e_pos").reset_index(drop=True)
