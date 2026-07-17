@@ -315,7 +315,65 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
     master["hist_team_race_delta_d2"] = _lagged_ewm_hl(
         master, ["team_id", "circuit_key"], "_t_dev", 2.0
     )
-    master = master.drop(columns=["_team_pace_ev", "_q_dev", "_r_dev", "_team_pos_ev", "_t_dev"])
+
+    # v10: robustez del delta de circuito frente a OUTLIERS. Un único finde
+    # desastroso (accidente, avería) no es "se le da mal la sede":
+    # - clip: la desviación por edición se acota a ±5 antes de la EWM.
+    # - shrinkage: el prior se encoge hacia 0 con n/(n+1), n = ediciones con
+    #   dato — con 1 sola edición el prior pesa la mitad.
+    master["_q_dev_c"] = master["_q_dev"].clip(-5, 5)
+    master["_r_dev_c"] = master["_r_dev"].clip(-5, 5)
+    master["hist_driver_quali_delta_d1_clip"] = _lagged_ewm_hl(
+        master, ["driver_id", "circuit_key"], "_q_dev_c", 1.0
+    )
+    master["hist_driver_race_delta_d2_clip"] = _lagged_ewm_hl(
+        master, ["driver_id", "circuit_key"], "_r_dev_c", 2.0
+    )
+    n_q = master.groupby(["driver_id", "circuit_key"], sort=False)["_q_dev"].transform(
+        lambda s: s.shift(1).notna().cumsum()
+    )
+    n_r = master.groupby(["driver_id", "circuit_key"], sort=False)["_r_dev"].transform(
+        lambda s: s.shift(1).notna().cumsum()
+    )
+    master["hist_driver_quali_delta_d1_shr"] = master["hist_driver_quali_delta_d1"] * (
+        n_q / (n_q + 1)
+    )
+    master["hist_driver_race_delta_d2_shr"] = master["hist_driver_race_delta_d2"] * (
+        n_r / (n_r + 1)
+    )
+    master["hist_driver_quali_delta_d1_cs"] = master["hist_driver_quali_delta_d1_clip"] * (
+        n_q / (n_q + 1)
+    )
+    master["hist_driver_race_delta_d2_cs"] = master["hist_driver_race_delta_d2_clip"] * (
+        n_r / (n_r + 1)
+    )
+
+    # v10: forma por RITMO en vez de por posición. La posición final castiga la
+    # mala suerte (avería, incidente, penalización) que el ritmo en pista no
+    # tiene: pace_implied_pos = ranking del ritmo limpio dentro del evento =
+    # "dónde debería haber acabado". Su EWM retardada es una forma inmune a la
+    # varianza de resultado (un 16º siendo el más rápido no la hunde).
+    master["pace_implied_pos"] = master.groupby("event_idx", sort=False)[
+        "race_pace_delta"
+    ].rank(method="min")
+    master["form_pace_pos"] = _lagged_ewm(master, "driver_id", "pace_implied_pos")
+
+    # v10: continuidad piloto-equipo. Los pilotos cambian mucho entre
+    # temporadas (reglamento, cambio de coche): el modelo puede aprender a
+    # descontar la forma arrastrada si sabe si el piloto sigue en su equipo
+    # y cuánto lleva en él. Identidades del evento actual = pre-carrera, legal.
+    prev_team = master.groupby(["driver_id", "year"], observed=True)["team_id"].last()
+    prev_key = pd.MultiIndex.from_arrays([master["driver_id"], master["year"] - 1])
+    prev_vals = prev_team.reindex(prev_key).to_numpy()
+    same = master["team_id"].astype(str).to_numpy() == pd.Series(prev_vals).astype(str).to_numpy()
+    master["same_team_prev_season"] = np.where(pd.isna(prev_vals), np.nan, same.astype(float))
+    master["events_with_team"] = master.groupby("driver_id", observed=True)["team_id"].transform(
+        lambda s: s.groupby((s != s.shift()).cumsum()).cumcount()
+    )
+
+    master = master.drop(
+        columns=["_team_pace_ev", "_q_dev", "_r_dev", "_team_pos_ev", "_t_dev", "_q_dev_c", "_r_dev_c"]
+    )
 
     # --- Priors de circuito: caos (SC) y reordenación en pista ---
     # green_frac llega del contexto (build lo mergea antes); es outcome del

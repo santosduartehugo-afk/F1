@@ -19,7 +19,7 @@ from f1pred.config import SEASONS
 from f1pred.data import loaders
 from f1pred.features.build import (
     CATEGORICAL,
-    QUALI_FEATURES_V4,
+    QUALI_FEATURES_V5,
     RACE_FEATURES_V4,
     assemble_master,
 )
@@ -80,7 +80,7 @@ class WeekendPrediction:
         if len(train) < 200:
             raise ValueError("Muy pocos eventos previos para entrenar quali.")
         train["sample_weight"] = self._recency(train)
-        sim = QualiSimulator(QUALI_FEATURES_V4, n_sims=self.n_sims).fit(train)
+        sim = QualiSimulator(QUALI_FEATURES_V5, n_sims=self.n_sims).fit(train)
         out = self.target[["abbr", "quali_pos"]].copy()
         out["pred_score"] = sim.predict(self.target)
         out["pred_pos"] = out["pred_score"].rank(method="first").astype(int)

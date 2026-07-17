@@ -32,8 +32,10 @@ PRE_RACE_FP = {
 }
 # Formatos donde la Sprint y la SQ ocurren ANTES de la Q del GP
 SPRINT_BEFORE_QUALI = {"sprint_qualifying"}
-# Tabla puente de rebrands (EDA §1): la historia del equipo cruza 2023→2024
-TEAM_REBRANDS = {"alfa": "sauber", "alphatauri": "rb"}
+# Tabla puente de rebrands (EDA §1): la historia del equipo cruza los renombres.
+# Cadena Hinwil: alfa (≤2023) → sauber (2024-25) → audi (2026) — todo a 'audi'.
+# OJO: cadillac (2026) sí es equipo nuevo de verdad, sin historia que heredar.
+TEAM_REBRANDS = {"alfa": "audi", "sauber": "audi", "alphatauri": "rb"}
 
 
 def _seconds(s: pd.Series) -> pd.Series:

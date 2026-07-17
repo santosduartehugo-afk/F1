@@ -138,6 +138,13 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v10 → **[docs/11_v10_ritmo_outliers.md](docs/11_v10_ritmo_outliers.md)**:
+      **forma por ritmo en quali ADOPTADA** (`form_pace_pos`: posición implicada
+      por el ritmo limpio — inmune a la mala suerte de resultado;
+      `QUALI_FEATURES_V5`, quali ρ=0.741 récord). Robustez de outliers y
+      continuidad de equipo medidas y descartadas (v9 ya las cubre). Fix de
+      datos: cadena de rebrands **sauber→audi** (los priors de Audi 2026 se
+      reseteaban a NaN en pleno holdout — hallazgo de la revisión adversarial).
 - [x] Tanda v9 → **[docs/10_v9_priors_relativos.md](docs/10_v9_priors_relativos.md)**:
       **priors de circuito RELATIVOS a la forma contemporánea ADOPTADOS** — la
       mayor mejora del proyecto (carrera holdout +0.023; simulador ll holdout

@@ -124,6 +124,13 @@ QUALI_FEATURES_V4 = _swap(
      "hist_team_race_pos_d1": "hist_team_race_delta_d1"},
 )
 
+# --- v10 (docs/11): forma por RITMO en quali ---
+# form_pace_pos = EWM retardada de la posición implicada por el ritmo limpio de
+# carrera ("dónde debería haber acabado"): inmune a la mala suerte de resultado
+# (averías, penalizaciones). En carrera NO entra (la parrilla + form_race_pace
+# ya lo cubren); en quali sí (ablación scripts/16, tras el fix sauber→audi).
+QUALI_FEATURES_V5 = QUALI_FEATURES_V4 + ["form_pace_pos"]
+
 
 def assemble_master(
     seasons: list[int] | None = None,
