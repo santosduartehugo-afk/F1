@@ -138,7 +138,7 @@ class WeekendPrediction:
         se midió: blend → Platt). Puntos queda sin capa (vetado por holdout).
         Historia: sim_probs_official.parquet, solo eventos pasados."""
         from f1pred.config import PROCESSED_DIR
-        from f1pred.models.calibrate import apply_platt, fit_platt_xy
+        from f1pred.models.calibrate import PODIUM_BLEND_ALPHA, apply_platt, fit_platt_xy
 
         path = PROCESSED_DIR / "experiments" / "sim_probs_official.parquet"
         if not path.exists():
