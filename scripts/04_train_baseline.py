@@ -13,7 +13,13 @@ import pandas as pd
 
 from f1pred.config import PROCESSED_DIR
 from f1pred.features.build import CATEGORICAL, QUALI_FEATURES_V2, RACE_FEATURES_V2
-from f1pred.models.baseline import QUALI_PARAMS, RACE_PARAMS, summarize, walk_forward
+from f1pred.models.baseline import (
+    QUALI_PARAMS,
+    RACE_PARAMS,
+    RECENCY_HALFLIFE,
+    summarize,
+    walk_forward,
+)
 
 
 def main() -> int:
@@ -36,6 +42,7 @@ def main() -> int:
             sample_weight_col=weight_col,
             model_type=model_type,
             params=params,
+            recency_halflife=RECENCY_HALFLIFE,
         )
         bt.to_csv(PROCESSED_DIR / f"backtest_{name.lower()}.csv", index=False)
         print(f"\n=== {name} ===")

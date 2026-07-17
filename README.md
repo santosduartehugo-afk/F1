@@ -138,6 +138,14 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v7 → **[docs/08_v7_recencia_campeonato.md](docs/08_v7_recencia_campeonato.md)**:
+      **peso por recencia ADOPTADO** (halflife 22 eventos: mejora dev y holdout
+      en ambos modelos); simulador de quali con P(pole)/P(Q3) calibradas
+      (`quali_sim.py`, integrado en el predictor); **simulador de campeonato**
+      (`scripts/13_championship.py`: P(título) pilotos/constructores encadenando
+      los GPs pendientes); benchmark vs mercado de apuestas — a nivel campeonato
+      el modelo coincide con las cuotas; a nivel carrera diverge donde los priors
+      de circuito ignoran el cambio de era (candidato v8).
 - [x] Tanda v6 → **[docs/07_v6_meteo_tuning.md](docs/07_v6_meteo_tuning.md)**:
       pronóstico meteo externo (open-meteo) NO entra al ranking — la revisión
       adversarial demostró además que la Historical Forecast API es

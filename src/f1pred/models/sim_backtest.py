@@ -45,10 +45,13 @@ def simulate_backtest(
     min_train_events: int = 25,
     n_sims: int = 4000,
     seed: int = 42,
+    recency_halflife: float | None = None,
     **sim_kwargs,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Devuelve (probs_por_piloto, metricas_por_carrera). sim_kwargs se pasan
-    a RaceSimulator (circuit_sigma, t_dof, team_dnf_rho...)."""
+    a RaceSimulator (circuit_sigma, t_dof, team_dnf_rho...).
+    recency_halflife: decaimiento del peso por antigüedad respecto al evento de
+    test (misma semántica que en baseline.walk_forward)."""
     ds = ds.sort_values("event_idx").reset_index(drop=True).copy()
     for c in categorical:
         if c in ds.columns:
@@ -61,6 +64,11 @@ def simulate_backtest(
         test = ds[ds["event_idx"] == e]
         if len(test) < 10 or len(train) < 200:
             continue
+        if recency_halflife:
+            train = train.copy()
+            rec = 0.5 ** ((e - train["event_idx"]) / recency_halflife)
+            base_w = train["sample_weight"] if "sample_weight" in train.columns else 1.0
+            train["sample_weight"] = base_w * rec
         sim = RaceSimulator(
             pace_features, categorical, n_sims=n_sims, seed=seed, **sim_kwargs
         ).fit(train)

@@ -43,6 +43,12 @@ RACE_PARAMS = {
     "reg_lambda": 0.0015640414586746186,
 }
 
+# Peso por recencia adoptado (scripts/11_recency.py): halflife de 22 eventos
+# (~1 temporada) mejora dev Y holdout en ambos modelos (carrera +0.006/+0.004,
+# quali +0.003/+0.007). Semántica: peso 0.5^(antigüedad_en_eventos/22) respecto
+# al evento que se predice, multiplicado con el sample_weight si existe.
+RECENCY_HALFLIFE = 22.0
+
 # QUALI (regresor v1), cfg 16: dev 0.682→0.704, holdout 0.753→0.752 (−0.001,
 # dentro de la tolerancia pre-declarada de −0.005).
 QUALI_PARAMS = {
@@ -112,6 +118,7 @@ def walk_forward(
     sample_weight_col: str | None = None,
     model_type: str = "regressor",
     train_target_col: str | None = None,
+    recency_halflife: float | None = None,
 ) -> pd.DataFrame:
     """Backtest walk-forward. Devuelve métricas por evento de test.
 
@@ -120,6 +127,9 @@ def walk_forward(
     El sample_weight no aplica al ranker (semántica por grupo ambigua en LGBM).
     train_target_col: entrenar sobre otra columna (p. ej. quali_gap_pct, con más
     señal por ser continua) pero evaluar SIEMPRE contra 'target'. Solo regressor.
+    recency_halflife: si se da, cada fila de train pesa 0.5^(antigüedad/halflife)
+    con la antigüedad medida en EVENTOS respecto al evento de test (se multiplica
+    con el sample_weight si ambos existen). ~22 eventos = 1 temporada.
     """
     ds = _prepare(ds, features, categorical)
     params = {**DEFAULT_PARAMS, **(params or {})}
@@ -131,12 +141,18 @@ def walk_forward(
         test = ds[ds["event_idx"] == e]
         if len(test) < 10 or len(train) < 200:
             continue
-        weight = train[sample_weight_col] if sample_weight_col and model_type != "ranker" else None
+        weight = None
+        if model_type != "ranker":
+            if sample_weight_col:
+                weight = train[sample_weight_col]
+            if recency_halflife:
+                rec = 0.5 ** ((e - train["event_idx"]) / recency_halflife)
+                weight = rec if weight is None else weight * rec
         if train_target_col is not None and model_type == "regressor":
             fit_train = train[train[train_target_col].notna()].copy()
             fit_train["target"] = fit_train[train_target_col]
-            # el peso se recalcula tras el filtro de NaN para mantener alineación
-            w = fit_train[sample_weight_col] if sample_weight_col else None
+            # el peso se filtra igual que las filas para mantener alineación
+            w = weight.loc[fit_train.index] if weight is not None else None
             pred = _fit_predict(fit_train, test, features, params, model_type, w)
         else:
             pred = _fit_predict(train, test, features, params, model_type, weight)

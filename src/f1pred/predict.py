@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from lightgbm import LGBMRegressor
 
 from f1pred.config import SEASONS
 from f1pred.data import loaders
@@ -24,7 +23,8 @@ from f1pred.features.build import (
     RACE_FEATURES_V2,
     assemble_master,
 )
-from f1pred.models.baseline import QUALI_PARAMS
+from f1pred.models.baseline import RECENCY_HALFLIFE
+from f1pred.models.quali_sim import QualiSimulator
 from f1pred.models.simulator import RaceSimulator
 
 
@@ -71,15 +71,20 @@ class WeekendPrediction:
         tr["target"] = tr[target_col]
         return tr
 
+    def _recency(self, train: pd.DataFrame) -> np.ndarray:
+        """Peso por recencia oficial (docs/08) respecto al GP objetivo."""
+        return 0.5 ** ((self.target_idx - train["event_idx"].to_numpy()) / RECENCY_HALFLIFE)
+
     def quali(self) -> pd.DataFrame:
         train = self._train("quali_pos")
         if len(train) < 200:
             raise ValueError("Muy pocos eventos previos para entrenar quali.")
-        model = LGBMRegressor(**QUALI_PARAMS)
-        model.fit(train[QUALI_FEATURES_V2], train["target"])
+        train["sample_weight"] = self._recency(train)
+        sim = QualiSimulator(QUALI_FEATURES_V2, n_sims=self.n_sims).fit(train)
         out = self.target[["abbr", "quali_pos"]].copy()
-        out["pred_score"] = model.predict(self.target[QUALI_FEATURES_V2])
+        out["pred_score"] = sim.predict(self.target)
         out["pred_pos"] = out["pred_score"].rank(method="first").astype(int)
+        out = out.merge(sim.probabilities(self.target), on="abbr")
         return out.sort_values("pred_pos").reset_index(drop=True)
 
     def race(self) -> pd.DataFrame:
@@ -88,7 +93,9 @@ class WeekendPrediction:
         train = self._train("race_pos")
         if len(train) < 200:
             raise ValueError("Muy pocos eventos previos para entrenar carrera.")
-        train["sample_weight"] = train["green_frac"].clip(lower=0.3).fillna(1.0)
+        train["sample_weight"] = (
+            train["green_frac"].clip(lower=0.3).fillna(1.0) * self._recency(train)
+        )
         tgt = self.target.copy()
         tgt["target"] = tgt["race_pos"]  # NaN si la carrera no se ha corrido
         sim = RaceSimulator(RACE_FEATURES_V2, CATEGORICAL, n_sims=self.n_sims).fit(train)
