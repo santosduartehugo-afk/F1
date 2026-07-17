@@ -138,6 +138,12 @@ data/raw/
       (distribución Monte Carlo) desde entrenos+quali. Funciona para GPs pasados
       (compara con el real) y **futuros** (carrera sin correr, parrilla ≈ orden
       de quali). Modo "pendiente" verificado end-to-end.
+- [x] Tanda v11 → **[docs/12_v11_similitud_circuitos.md](docs/12_v11_similitud_circuitos.md)**:
+      similitud entre circuitos (perfil data-driven + kernel + recencia,
+      `similarity.py`) — implementada, verificada sin fugas y **no adoptada**:
+      la señal ya está cubierta por la forma (extremo "todos los circuitos") y
+      el prior de sede relativo (extremo "solo este circuito"). Las `sim_*`
+      quedan en el master como artefacto de análisis.
 - [x] Tanda v10 → **[docs/11_v10_ritmo_outliers.md](docs/11_v10_ritmo_outliers.md)**:
       **forma por ritmo en quali ADOPTADA** (`form_pace_pos`: posición implicada
       por el ritmo limpio — inmune a la mala suerte de resultado;

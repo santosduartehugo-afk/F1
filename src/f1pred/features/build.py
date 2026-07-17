@@ -146,6 +146,9 @@ def assemble_master(
     # se derivan del green_frac histórico
     master = master.merge(event_context(seasons), on=["year", "round"], how="left")
     master = add_rolling_features(master, seasons)
+    from f1pred.features.similarity import add_similarity_features
+
+    master = add_similarity_features(master, seasons)
     master = add_elo_features(master)
 
     # Sprint/SQ como feature de quali SOLO donde corren antes de la Q (2024+)

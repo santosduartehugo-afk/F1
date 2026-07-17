@@ -371,9 +371,19 @@ def add_rolling_features(master: pd.DataFrame, seasons: list[int] | None = None)
         lambda s: s.groupby((s != s.shift()).cumsum()).cumcount()
     )
 
-    master = master.drop(
-        columns=["_team_pace_ev", "_q_dev", "_r_dev", "_team_pos_ev", "_t_dev", "_q_dev_c", "_r_dev_c"]
+    # Las desviaciones vs forma y el ritmo de equipo por evento se conservan en
+    # el master con nombre público: son OUTCOMES del evento (nunca features
+    # directas, igual que race_pace_delta) pero las consume el módulo de
+    # similitud entre circuitos (v11) para agregarlas retardadas.
+    master = master.rename(
+        columns={
+            "_q_dev": "dev_quali_vs_form",
+            "_r_dev": "dev_race_vs_form",
+            "_t_dev": "dev_team_vs_form",
+            "_team_pace_ev": "team_pace_ev",
+        }
     )
+    master = master.drop(columns=["_team_pos_ev", "_q_dev_c", "_r_dev_c"])
 
     # --- Priors de circuito: caos (SC) y reordenación en pista ---
     # green_frac llega del contexto (build lo mergea antes); es outcome del
